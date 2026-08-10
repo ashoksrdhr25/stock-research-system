@@ -1,0 +1,424 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openai.local/stock-research/predeclared-peer-set-v1.schema.json",
+  "title": "Predeclared capital-intensive peer set V1",
+  "description": "A frozen 5-12 peer set and complete source-backed observation ledger. Cross-row uniqueness, selection hash, horizon comparability, capital intensity, and yield gates are enforced by the V4 policy builder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "selection",
+    "selectionSha256",
+    "observationsFrozenAt",
+    "observations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "predeclared-peer-set-v1"
+    },
+    "selection": {
+      "$ref": "#/$defs/selection"
+    },
+    "selectionSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "observationsFrozenAt": {
+      "$ref": "#/$defs/date"
+    },
+    "observations": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/peerObservation"
+      }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "nonblank": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "finiteNumber": {
+      "type": "number"
+    },
+    "nonnegativeNumber": {
+      "type": "number",
+      "minimum": 0
+    },
+    "positiveNumber": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sourceIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/nonblank"
+      }
+    },
+    "optionalPrimarySourceIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/nonblank"
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peerSetId",
+        "archetypeCode",
+        "selectionRuleVersion",
+        "frozenAt",
+        "selectedPeerIds",
+        "sourceIds"
+      ],
+      "properties": {
+        "peerSetId": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "archetypeCode": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "selectionRuleVersion": {
+          "const": "capital-intensive-pure-play-peer-selection-v1"
+        },
+        "frozenAt": {
+          "$ref": "#/$defs/date"
+        },
+        "selectedPeerIds": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonblank"
+          }
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        }
+      }
+    },
+    "marketPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "observedAt"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/positiveNumber"
+        },
+        "basis": {
+          "const": "frozen_market_close"
+        },
+        "unit": {
+          "const": "peer_currency_per_listed_security"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "balanceMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "balanceSheetDate"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/nonnegativeNumber"
+        },
+        "basis": {
+          "const": "latest_reported"
+        },
+        "unit": {
+          "const": "peer_currency_millions"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "balanceSheetDate": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "shares": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "balanceSheetDate"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/positiveNumber"
+        },
+        "basis": {
+          "const": "latest_reported_basic_shares_outstanding"
+        },
+        "unit": {
+          "const": "listed_security_equivalent_millions"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "balanceSheetDate": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "reportedMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "periodStartDate",
+        "periodEndDate"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/finiteNumber"
+        },
+        "basis": {
+          "enum": [
+            "latest_twelve_months_reported",
+            "latest_twelve_months_reported_cash_capex"
+          ]
+        },
+        "unit": {
+          "const": "peer_currency_millions"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "periodStartDate": {
+          "$ref": "#/$defs/date"
+        },
+        "periodEndDate": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "forwardMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "horizonEndDate",
+        "observedAt",
+        "consensusSnapshotId"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/finiteNumber"
+        },
+        "basis": {
+          "enum": [
+            "consensus_median",
+            "consensus_median_cumulative"
+          ]
+        },
+        "unit": {
+          "const": "peer_currency_millions"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/optionalPrimarySourceIds"
+        },
+        "horizonEndDate": {
+          "$ref": "#/$defs/date"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/date"
+        },
+        "consensusSnapshotId": {
+          "$ref": "#/$defs/nonblank"
+        }
+      }
+    },
+    "forwardMargin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "horizonEndDate",
+        "observedAt",
+        "consensusSnapshotId"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/ratio"
+        },
+        "basis": {
+          "const": "consensus_median"
+        },
+        "unit": {
+          "const": "ratio"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        },
+        "primarySourceIds": {
+          "$ref": "#/$defs/optionalPrimarySourceIds"
+        },
+        "horizonEndDate": {
+          "$ref": "#/$defs/date"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/date"
+        },
+        "consensusSnapshotId": {
+          "$ref": "#/$defs/nonblank"
+        }
+      }
+    },
+    "peerObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peerId",
+        "ultimateParentId",
+        "ticker",
+        "currency",
+        "purePlay",
+        "archetypeCode",
+        "currentPrice",
+        "basicSharesOutstanding",
+        "cashAndEquivalents",
+        "totalDebt",
+        "leaseLiabilities",
+        "preferredEquity",
+        "nonControllingInterests",
+        "ltmRevenue",
+        "ltmCashCapex",
+        "forwardRevenue",
+        "forwardGrossMargin",
+        "sourceIds"
+      ],
+      "properties": {
+        "peerId": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "ultimateParentId": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "ticker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9.-]+$"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "purePlay": {
+          "const": true
+        },
+        "archetypeCode": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "currentPrice": {
+          "$ref": "#/$defs/marketPrice"
+        },
+        "basicSharesOutstanding": {
+          "$ref": "#/$defs/shares"
+        },
+        "cashAndEquivalents": {
+          "$ref": "#/$defs/balanceMonetary"
+        },
+        "totalDebt": {
+          "$ref": "#/$defs/balanceMonetary"
+        },
+        "leaseLiabilities": {
+          "$ref": "#/$defs/balanceMonetary"
+        },
+        "preferredEquity": {
+          "$ref": "#/$defs/balanceMonetary"
+        },
+        "nonControllingInterests": {
+          "$ref": "#/$defs/balanceMonetary"
+        },
+        "ltmRevenue": {
+          "$ref": "#/$defs/reportedMonetary"
+        },
+        "ltmCashCapex": {
+          "$ref": "#/$defs/reportedMonetary"
+        },
+        "forwardRevenue": {
+          "$ref": "#/$defs/forwardMonetary"
+        },
+        "forwardGrossMargin": {
+          "$ref": "#/$defs/forwardMargin"
+        },
+        "sourceIds": {
+          "$ref": "#/$defs/sourceIds"
+        }
+      }
+    }
+  }
+}

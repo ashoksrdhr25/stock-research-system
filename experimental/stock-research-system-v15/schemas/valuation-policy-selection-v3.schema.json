@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.stock-research/schemas/valuation-policy-selection-v3.schema.json",
+  "title": "Deterministic Valuation Policy Selection V3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "policySetVersion",
+    "ticker",
+    "asOfDate",
+    "marketDataAsOf",
+    "inputSha256",
+    "inputs",
+    "attempts",
+    "selectedPolicyId",
+    "selectedPolicy",
+    "selectionSha256"
+  ],
+  "properties": {
+    "schemaVersion": {"const": "valuation-policy-selection-v3"},
+    "policySetVersion": {"const": "valuation-policy-set-v3"},
+    "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+    "asOfDate": {"type": "string", "format": "date"},
+    "marketDataAsOf": {"type": "string", "format": "date"},
+    "inputSha256": {"$ref": "#/$defs/sha256"},
+    "inputs": {"$ref": "#/$defs/selectionInput"},
+    "attempts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {"$ref": "#/$defs/attempt"}
+    },
+    "selectedPolicyId": {
+      "type": ["string", "null"],
+      "enum": [
+        "ordinary_source_forward",
+        "ordinary_reported_trend",
+        "issuer_adjusted_reported_trend",
+        "preprofit_capital_intensive_peer_forward_gp",
+        null
+      ]
+    },
+    "selectedPolicy": {"type": ["object", "null"]},
+    "selectionSha256": {"$ref": "#/$defs/sha256"}
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/sourceForwardSelected"},
+    {"$ref": "#/$defs/reportedTrendSelected"},
+    {"$ref": "#/$defs/issuerAdjustedSelected"},
+    {"$ref": "#/$defs/preprofitSelected"},
+    {"$ref": "#/$defs/researchOnly"}
+  ],
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policyId", "input", "sourceIds"],
+      "properties": {
+        "policyId": {"type": "string"},
+        "input": {"type": "object", "minProperties": 1},
+        "sourceIds": {"$ref": "#/$defs/ids"}
+      }
+    },
+    "selectionInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "policySetVersion",
+        "ticker",
+        "asOfDate",
+        "marketDataAsOf",
+        "candidates"
+      ],
+      "properties": {
+        "schemaVersion": {"const": "valuation-policy-selection-input-v3"},
+        "policySetVersion": {"const": "valuation-policy-set-v3"},
+        "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "asOfDate": {"type": "string", "format": "date"},
+        "marketDataAsOf": {"type": "string", "format": "date"},
+        "candidates": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {
+              "allOf": [
+                {"$ref": "#/$defs/candidate"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "policyId": {"const": "ordinary_source_forward"},
+                    "input": {
+                      "type": "object",
+                      "properties": {
+                        "schemaVersion": {"const": "scenario-policy-input-v2"},
+                        "forecastMode": {"const": "source_forward"}
+                      },
+                      "required": ["schemaVersion", "forecastMode"]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {"$ref": "#/$defs/candidate"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "policyId": {"const": "ordinary_reported_trend"},
+                    "input": {
+                      "type": "object",
+                      "properties": {
+                        "schemaVersion": {"const": "scenario-policy-input-v2"},
+                        "forecastMode": {"const": "reported_trend"}
+                      },
+                      "required": ["schemaVersion", "forecastMode"]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {"$ref": "#/$defs/candidate"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "policyId": {"const": "issuer_adjusted_reported_trend"},
+                    "input": {
+                      "type": "object",
+                      "properties": {
+                        "schemaVersion": {"const": "scenario-policy-input-v3"},
+                        "forecastMode": {"const": "issuer_adjusted_reported_trend"}
+                      },
+                      "required": ["schemaVersion", "forecastMode"]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {"$ref": "#/$defs/candidate"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "policyId": {"const": "preprofit_capital_intensive_peer_forward_gp"},
+                    "input": {
+                      "type": "object",
+                      "properties": {
+                        "schemaVersion": {"const": "scenario-policy-input-v5"},
+                        "policyId": {"const": "preprofit_capital_intensive_peer_forward_gp"}
+                      },
+                      "required": ["schemaVersion", "policyId"]
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "items": false
+        }
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policyId",
+        "methodVersion",
+        "inputSchemaVersion",
+        "inputSha256",
+        "status",
+        "reasonCodes",
+        "sourceIds",
+        "failureMessage",
+        "failureSha256",
+        "scenarioPolicySha256"
+      ],
+      "properties": {
+        "policyId": {"type": "string"},
+        "methodVersion": {"type": "string", "minLength": 1},
+        "inputSchemaVersion": {
+          "enum": [
+            "scenario-policy-input-v2",
+            "scenario-policy-input-v3",
+            "scenario-policy-input-v5"
+          ]
+        },
+        "inputSha256": {"$ref": "#/$defs/sha256"},
+        "status": {"enum": ["ineligible", "selected"]},
+        "reasonCodes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "sourceIds": {"$ref": "#/$defs/ids"},
+        "failureMessage": {"type": ["string", "null"]},
+        "failureSha256": {
+          "oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+        },
+        "scenarioPolicySha256": {
+          "oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"status": {"const": "selected"}},
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "reasonCodes": {"type": "array", "maxItems": 0},
+              "failureMessage": {"type": "null"},
+              "failureSha256": {"type": "null"},
+              "scenarioPolicySha256": {"$ref": "#/$defs/sha256"}
+            }
+          },
+          "else": {
+            "properties": {
+              "reasonCodes": {"type": "array", "minItems": 1},
+              "failureMessage": {"type": "string", "minLength": 1},
+              "failureSha256": {"$ref": "#/$defs/sha256"},
+              "scenarioPolicySha256": {"type": "null"}
+            }
+          }
+        }
+      ]
+    },
+    "sourceForwardSelected": {
+      "type": "object",
+      "properties": {
+        "selectedPolicyId": {"const": "ordinary_source_forward"},
+        "selectedPolicy": {"type": "object"},
+        "attempts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "prefixItems": [
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_source_forward"}, "status": {"const": "selected"}}}
+          ]
+        }
+      }
+    },
+    "reportedTrendSelected": {
+      "type": "object",
+      "properties": {
+        "selectedPolicyId": {"const": "ordinary_reported_trend"},
+        "selectedPolicy": {"type": "object"},
+        "attempts": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "prefixItems": [
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_source_forward"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_reported_trend"}, "status": {"const": "selected"}}}
+          ]
+        }
+      }
+    },
+    "issuerAdjustedSelected": {
+      "type": "object",
+      "properties": {
+        "selectedPolicyId": {"const": "issuer_adjusted_reported_trend"},
+        "selectedPolicy": {"type": "object"},
+        "attempts": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_source_forward"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_reported_trend"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "issuer_adjusted_reported_trend"}, "status": {"const": "selected"}}}
+          ]
+        }
+      }
+    },
+    "preprofitSelected": {
+      "type": "object",
+      "properties": {
+        "selectedPolicyId": {"const": "preprofit_capital_intensive_peer_forward_gp"},
+        "selectedPolicy": {
+          "type": "object",
+          "properties": {"schemaVersion": {"const": "scenario-policy-v5"}},
+          "required": ["schemaVersion"]
+        },
+        "attempts": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_source_forward"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_reported_trend"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "issuer_adjusted_reported_trend"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "preprofit_capital_intensive_peer_forward_gp"}, "status": {"const": "selected"}}}
+          ]
+        }
+      }
+    },
+    "researchOnly": {
+      "type": "object",
+      "properties": {
+        "selectedPolicyId": {"type": "null"},
+        "selectedPolicy": {"type": "null"},
+        "attempts": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_source_forward"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "ordinary_reported_trend"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "issuer_adjusted_reported_trend"}, "status": {"const": "ineligible"}}},
+            {"type": "object", "properties": {"policyId": {"const": "preprofit_capital_intensive_peer_forward_gp"}, "status": {"const": "ineligible"}}}
+          ]
+        }
+      }
+    }
+  }
+}

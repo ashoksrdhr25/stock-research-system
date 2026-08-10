@@ -1,0 +1,4 @@
+# Preserve the byte-exact stable/candidate compatibility fixtures. Their source
+# copies intentionally retain one historical blank line at EOF.
+skill/scripts/test_technical_entry.py whitespace=-blank-at-eof
+experimental/stock-research-system-v15/scripts/test_technical_entry.py whitespace=-blank-at-eof

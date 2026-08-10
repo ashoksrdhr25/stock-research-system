@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "stock-research-delivery-v1",
+  "valuationPolicySetVersion": "valuation-policy-set-v1",
+  "outputs": {
+    "stockResearchRoot": "outputs/stock-research"
+  },
+  "sites": {
+    "sourceRoot": "site",
+    "setupStatus": "uninitialized",
+    "privacy": "owner_only",
+    "tickerRouteTemplate": "/research/{TICKER}"
+  },
+  "sheets": {
+    "main": {
+      "required": true,
+      "kind": "native_google_sheets",
+      "tabCount": 14
+    },
+    "drivers": {
+      "requiredWhenBusinessDriversV2Exists": true,
+      "kind": "native_google_sheets"
+    }
+  }
+}

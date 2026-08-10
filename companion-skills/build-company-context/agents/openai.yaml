@@ -1,0 +1,4 @@
+interface:
+  display_name: "Build Company Context"
+  short_description: "Build causal company histories for investors"
+  default_prompt: "Use $build-company-context to create a source-backed context-first company history and proposed underwriting bridge."

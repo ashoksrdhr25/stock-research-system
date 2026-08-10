@@ -1,0 +1,2041 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "canonical-research-packet-v1",
+  "title": "Canonical Research Packet V1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "packetVersion",
+    "runId",
+    "ticker",
+    "company",
+    "researchDate",
+    "marketDataDate",
+    "dataQuality",
+    "sources",
+    "listedInstrument",
+    "financialHistory",
+    "priorSetupBacktest",
+    "contextMemo",
+    "contextClaims",
+    "proposedBridges",
+    "contextBridges",
+    "modelChanges",
+    "technicalIndependence",
+    "valuationModel",
+    "technicalSetup",
+    "decision"
+  ],
+  "properties": {
+    "schemaVersion": {"type": "string", "const": "canonical-research-packet-v1"},
+    "packetVersion": {"type": "string", "pattern": "^1\\.(?:[3-9]|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+    "runId": {"type": "string", "minLength": 1},
+    "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+    "company": {"type": "string", "minLength": 1},
+    "researchDate": {"$ref": "#/$defs/date"},
+    "marketDataDate": {"$ref": "#/$defs/date"},
+    "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
+    "publication": {"$ref": "#/$defs/publication"},
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "listedInstrument": {"$ref": "#/$defs/listedInstrument"},
+    "financialHistory": {"$ref": "#/$defs/financialHistory"},
+    "priorSetupBacktest": {"$ref": "#/$defs/priorSetupBacktest"},
+    "contextMemo": {
+      "type": "object",
+      "required": ["schemaVersion"],
+      "properties": {
+        "schemaVersion": {"type": "string", "const": "context-packet-v1"}
+      },
+      "additionalProperties": true
+    },
+    "contextClaims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/claim"}
+    },
+    "proposedBridges": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "object"}
+    },
+    "contextBridges": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/bridge"},
+      "allOf": [
+        {"contains": {"$ref": "#/$defs/appliedThesisBridge"}, "minContains": 1, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/appliedRiskBridge"}, "minContains": 1, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/appliedInvalidationBridge"}, "minContains": 1, "maxContains": 1},
+        {"contains": {"$ref": "#/$defs/appliedCatalystBridge"}, "minContains": 0, "maxContains": 1}
+      ]
+    },
+    "modelChanges": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/modelChange"}
+    },
+    "technicalIndependence": {
+      "type": "object",
+      "required": ["preContextSha256", "postContextSha256"],
+      "properties": {
+        "preContextSha256": {"$ref": "#/$defs/sha256"},
+        "postContextSha256": {"$ref": "#/$defs/sha256"}
+      },
+      "additionalProperties": false
+    },
+    "valuationModel": {
+      "oneOf": [
+        {"$ref": "#/$defs/valuationModel"},
+        {"$ref": "#/$defs/valuationModelResearchOnly"}
+      ]
+    },
+    "technicalSetup": {"$ref": "#/$defs/technicalSetup"},
+    "decision": {
+      "oneOf": [
+        {"$ref": "#/$defs/decision"},
+        {"$ref": "#/$defs/decisionResearchOnly"}
+      ]
+    },
+    "businessDrivers": {"$ref": "#/$defs/businessDrivers"},
+    "gtmMarket": {"$ref": "#/$defs/gtmMarket"},
+    "leadershipExecution": {"$ref": "#/$defs/leadershipExecution"},
+    "executiveSummary": {
+      "oneOf": [
+        {"$ref": "#/$defs/executiveSummaryV1"},
+        {"$ref": "#/$defs/executiveSummaryV2"},
+        {
+          "type": "object",
+          "not": {
+            "properties": {
+              "version": {"enum": ["executive-summary-v1", "executive-summary-v2"]}
+            },
+            "required": ["version"]
+          }
+        }
+      ]
+    },
+    "catalysts": {"type": "array", "items": {"type": "object"}},
+    "risks": {"type": "array", "items": {"type": "object"}}
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["publication"],
+        "properties": {
+          "publication": {
+            "required": ["mode"],
+            "properties": {"mode": {"const": "research_only"}}
+          }
+        }
+      },
+      "then": {
+        "required": ["executiveSummary", "gtmMarket", "leadershipExecution"],
+        "properties": {
+          "packetVersion": {"pattern": "^1\\.(?:[6-9]|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+          "valuationModel": {"$ref": "#/$defs/valuationModelResearchOnly"},
+          "decision": {"$ref": "#/$defs/decisionResearchOnly"},
+          "executiveSummary": {
+            "$ref": "#/$defs/executiveSummaryV2"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "valuationModel": {"$ref": "#/$defs/valuationModel"},
+          "decision": {"$ref": "#/$defs/decision"},
+          "executiveSummary": {
+            "oneOf": [
+              {"$ref": "#/$defs/executiveSummaryV1"},
+              {
+                "type": "object",
+                "not": {
+                  "properties": {
+                    "version": {"enum": ["executive-summary-v1", "executive-summary-v2"]}
+                  },
+                  "required": ["version"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "stringArray": {"type": "array", "items": {"type": "string"}},
+    "publication": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": {"type": "string", "enum": ["valued", "research_only"]}
+      },
+      "additionalProperties": false
+    },
+    "numberPair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"type": "number"}
+    },
+    "nullableNumberPair": {
+      "oneOf": [
+        {"$ref": "#/$defs/numberPair"},
+        {"type": "null"}
+      ]
+    },
+    "source": {
+      "type": "object",
+      "required": ["id", "publishedAt", "type", "title", "url", "authority", "primary"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "publishedAt": {"$ref": "#/$defs/date"},
+        "type": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "pattern": "^https://"},
+        "authority": {"type": "string", "minLength": 1},
+        "primary": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "depositaryRatio": {
+      "type": "object",
+      "required": ["adrShares", "underlyingShares", "sourceIds", "primarySourceIds"],
+      "properties": {
+        "adrShares": {"type": "number", "exclusiveMinimum": 0},
+        "underlyingShares": {"type": "number", "exclusiveMinimum": 0},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "listedInstrument": {
+      "type": "object",
+      "required": [
+        "instrumentId", "ticker", "exchange", "listing", "instrumentType",
+        "tradingCurrency", "underlyingSecurity", "sourceIds", "primarySourceIds"
+      ],
+      "properties": {
+        "instrumentId": {"type": "string", "minLength": 1},
+        "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "exchange": {"type": "string", "minLength": 1},
+        "listing": {"type": "string", "minLength": 1},
+        "instrumentType": {"type": "string", "enum": ["common_stock", "adr"]},
+        "tradingCurrency": {"type": "string", "minLength": 1},
+        "underlyingSecurity": {"type": "string", "minLength": 1},
+        "depositaryRatio": {"$ref": "#/$defs/depositaryRatio"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "financialMetricValues": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": {"type": ["number", "null"]},
+      "contains": {"type": "number"},
+      "minContains": 1
+    },
+    "financialMetricSourceIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "financialHistory": {
+      "type": "object",
+      "required": ["headers", "valuesByMetric", "sourceIds"],
+      "properties": {
+        "headers": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "valuesByMetric": {
+          "type": "object",
+          "required": ["Revenue ($mm)", "Operating Income ($mm)", "Diluted Shares (mm)"],
+          "properties": {
+            "Revenue ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Gross Profit ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Opex ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Operating Income ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "EBITDA ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Diluted EPS": {"$ref": "#/$defs/financialMetricValues"},
+            "Operating Cash Flow ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Capex ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Cash & Equivalents ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Total Debt ($mm)": {"$ref": "#/$defs/financialMetricValues"},
+            "Diluted Shares (mm)": {"$ref": "#/$defs/financialMetricValues"}
+          },
+          "additionalProperties": false
+        },
+        "sourceIds": {
+          "type": "object",
+          "required": ["Revenue ($mm)", "Operating Income ($mm)", "Diluted Shares (mm)"],
+          "properties": {
+            "Revenue ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Gross Profit ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Opex ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Operating Income ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "EBITDA ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Diluted EPS": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Operating Cash Flow ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Capex ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Cash & Equivalents ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Total Debt ($mm)": {"$ref": "#/$defs/financialMetricSourceIds"},
+            "Diluted Shares (mm)": {"$ref": "#/$defs/financialMetricSourceIds"}
+          },
+          "additionalProperties": false
+        },
+        "notes": {
+          "type": "object",
+          "properties": {
+            "Revenue ($mm)": {"type": "string"},
+            "Gross Profit ($mm)": {"type": "string"},
+            "Opex ($mm)": {"type": "string"},
+            "Operating Income ($mm)": {"type": "string"},
+            "EBITDA ($mm)": {"type": "string"},
+            "Diluted EPS": {"type": "string"},
+            "Operating Cash Flow ($mm)": {"type": "string"},
+            "Capex ($mm)": {"type": "string"},
+            "Cash & Equivalents ($mm)": {"type": "string"},
+            "Total Debt ($mm)": {"type": "string"},
+            "Diluted Shares (mm)": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "backtestScorecard": {
+      "type": "object",
+      "required": ["thesisDirection", "magnitude", "timing", "vehicle", "benchmark"],
+      "properties": {
+        "thesisDirection": {"type": "string", "enum": ["pending", "hit", "miss", "mixed", "blocked"]},
+        "magnitude": {"type": "string", "enum": ["pending", "hit", "miss", "mixed", "blocked"]},
+        "timing": {"type": "string", "enum": ["pending", "hit", "miss", "mixed", "blocked"]},
+        "vehicle": {"type": "string", "enum": ["pending", "hit", "miss", "mixed", "blocked"]},
+        "benchmark": {"type": "string", "enum": ["pending", "hit", "miss", "mixed", "blocked"]},
+        "notes": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "priorSetupBacktest": {
+      "type": "object",
+      "required": ["required", "applicabilityReason", "sourceId"],
+      "properties": {
+        "required": {"type": "boolean"},
+        "applicabilityReason": {"type": "string", "minLength": 1},
+        "sourceId": {"type": "string", "minLength": 1},
+        "securityInstrumentId": {"type": "string", "minLength": 1},
+        "securityTicker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "benchmarkTicker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "landingDate": {"$ref": "#/$defs/date"},
+        "asOfPrice": {"type": "number", "exclusiveMinimum": 0},
+        "landingPrice": {"type": "number", "exclusiveMinimum": 0},
+        "benchmarkStartPrice": {"type": "number", "exclusiveMinimum": 0},
+        "benchmarkEndPrice": {"type": "number", "exclusiveMinimum": 0},
+        "actualReturn": {"type": "number"},
+        "benchmarkReturn": {"type": "number"},
+        "relativeReturn": {"type": "number"},
+        "knownFactsAtAsOfDate": {"type": "string", "minLength": 1},
+        "reconstructedRecommendation": {"type": "string", "minLength": 1},
+        "reconstructedSizing": {"type": "string", "minLength": 1},
+        "reconstructed2xGate": {"type": "string", "minLength": 1},
+        "reconstructedEventSetup": {"type": "string", "minLength": 1},
+        "reconstructedTechnicalSetup": {"type": "string", "minLength": 1},
+        "scorecard": {"$ref": "#/$defs/backtestScorecard"},
+        "alternateBenchmarkTicker": {"type": "string"},
+        "alternateBenchmarkStartPrice": {"type": "number", "exclusiveMinimum": 0},
+        "alternateBenchmarkEndPrice": {"type": "number", "exclusiveMinimum": 0},
+        "alternateBenchmarkReturn": {"type": "number"},
+        "reconstructed2xRequiredPrice": {"type": "number", "exclusiveMinimum": 0},
+        "scenarioHit": {"type": "string"},
+        "missType": {"type": "string"},
+        "learning": {"type": "string"},
+        "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
+        "notes": {"type": "string"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"required": {"const": true}}, "required": ["required"]},
+          "then": {
+            "required": [
+              "securityInstrumentId", "securityTicker", "benchmarkTicker",
+              "asOfDate", "landingDate", "asOfPrice", "landingPrice",
+              "benchmarkStartPrice", "benchmarkEndPrice", "actualReturn",
+              "benchmarkReturn", "relativeReturn", "knownFactsAtAsOfDate",
+              "reconstructedRecommendation", "reconstructedSizing",
+              "reconstructed2xGate", "reconstructedEventSetup",
+              "reconstructedTechnicalSetup", "scorecard"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "claim": {
+      "type": "object",
+      "required": [
+        "claimId",
+        "claim",
+        "status",
+        "sourceIds",
+        "primarySourceIds",
+        "counterEvidence",
+        "falsifier"
+      ],
+      "properties": {
+        "claimId": {"type": "string", "minLength": 1},
+        "claim": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "enum": ["observed", "inferred", "hypothesis"]},
+        "material": {"type": "boolean"},
+        "sourceIds": {"$ref": "#/$defs/stringArray"},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray"},
+        "counterEvidence": {"type": "string", "minLength": 1},
+        "falsifier": {"type": "string", "minLength": 1},
+        "currentPrice": false,
+        "targetPrice": false,
+        "twoXVerdict": false,
+        "technicalPosture": false,
+        "nearestSupport": false,
+        "nearestResistance": false,
+        "buyRange": false,
+        "valuationEntryCeiling": false,
+        "technicalBuyRange": false,
+        "actionableBuyRange": false,
+        "entryPolicy": false,
+        "ohlcv": false
+      },
+      "additionalProperties": true
+    },
+    "bridge": {
+      "type": "object",
+      "required": [
+        "bridgeId",
+        "claimId",
+        "status",
+        "destination",
+        "target",
+        "changeType",
+        "stabilityKey",
+        "sourceIds",
+        "primarySourceIds",
+        "independentValidation",
+        "counterEvidence",
+        "falsifier",
+        "doubleCountGroup",
+        "rationale"
+      ],
+      "properties": {
+        "bridgeId": {"type": "string", "minLength": 1},
+        "claimId": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "enum": ["applied", "rejected", "supporting_only"]},
+        "destination": {"type": "string", "enum": ["memo", "model"]},
+        "target": {
+          "type": "string",
+          "enum": [
+            "thesis", "catalyst", "risk", "invalidation",
+            "scenario_probability", "revenue_growth", "operating_margin",
+            "relative_valuation_factor", "diluted_shares", "scenario_note"
+          ]
+        },
+        "changeType": {"type": "string", "enum": ["memo_only", "numeric"]},
+        "stabilityKey": {
+          "type": "string",
+          "pattern": "^(memo|model):[a-z0-9]+(?:_[a-z0-9]+)*:(memo_only|numeric)$"
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray"},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray"},
+        "independentValidation": {"type": "string", "enum": ["passed", "failed", "not_applicable"]},
+        "counterEvidence": {"type": "string", "minLength": 1},
+        "falsifier": {"type": "string", "minLength": 1},
+        "doubleCountGroup": {"type": "string", "minLength": 1},
+        "rationale": {"type": "string", "minLength": 1},
+        "beforeValue": {"type": ["number", "null"]},
+        "afterValue": {"type": ["number", "null"]},
+        "scenarioRecalculated": {"type": "boolean"},
+        "currentPrice": false,
+        "targetPrice": false,
+        "twoXVerdict": false,
+        "technicalPosture": false,
+        "nearestSupport": false,
+        "nearestResistance": false,
+        "buyRange": false,
+        "valuationEntryCeiling": false,
+        "technicalBuyRange": false,
+        "actionableBuyRange": false,
+        "entryPolicy": false,
+        "ohlcv": false
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "applied"}}, "required": ["status"]},
+          "then": {
+            "properties": {
+              "destination": {"const": "memo"},
+              "target": {"enum": ["thesis", "catalyst", "risk", "invalidation"]},
+              "changeType": {"const": "memo_only"}
+            }
+          }
+        }
+      ]
+    },
+    "appliedThesisBridge": {
+      "type": "object",
+      "required": ["status", "destination", "target", "changeType", "stabilityKey"],
+      "properties": {
+        "status": {"const": "applied"},
+        "destination": {"const": "memo"},
+        "target": {"const": "thesis"},
+        "changeType": {"const": "memo_only"},
+        "stabilityKey": {"const": "memo:thesis:memo_only"}
+      }
+    },
+    "appliedRiskBridge": {
+      "type": "object",
+      "required": ["status", "destination", "target", "changeType", "stabilityKey"],
+      "properties": {
+        "status": {"const": "applied"},
+        "destination": {"const": "memo"},
+        "target": {"const": "risk"},
+        "changeType": {"const": "memo_only"},
+        "stabilityKey": {"const": "memo:risk:memo_only"}
+      }
+    },
+    "appliedInvalidationBridge": {
+      "type": "object",
+      "required": ["status", "destination", "target", "changeType", "stabilityKey"],
+      "properties": {
+        "status": {"const": "applied"},
+        "destination": {"const": "memo"},
+        "target": {"const": "invalidation"},
+        "changeType": {"const": "memo_only"},
+        "stabilityKey": {"const": "memo:invalidation:memo_only"}
+      }
+    },
+    "appliedCatalystBridge": {
+      "type": "object",
+      "required": ["status", "destination", "target", "changeType", "stabilityKey"],
+      "properties": {
+        "status": {"const": "applied"},
+        "destination": {"const": "memo"},
+        "target": {"const": "catalyst"},
+        "changeType": {"const": "memo_only"},
+        "stabilityKey": {"const": "memo:catalyst:memo_only"}
+      }
+    },
+    "modelChange": {
+      "type": "object",
+      "required": [
+        "changeId",
+        "bridgeId",
+        "target",
+        "beforeValue",
+        "afterValue",
+        "scenarioRecalculated"
+      ],
+      "properties": {
+        "changeId": {"type": "string", "minLength": 1},
+        "bridgeId": {"type": "string", "minLength": 1},
+        "target": {"type": "string", "minLength": 1},
+        "beforeValue": {"type": "number"},
+        "afterValue": {"type": "number"},
+        "scenarioRecalculated": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["id", "probability", "targetPrice", "return"],
+      "properties": {
+        "id": {"type": "string", "enum": ["bear", "base", "bull"]},
+        "probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "targetPrice": {"type": "number", "minimum": 0},
+        "return": {"type": "number"}
+      },
+      "additionalProperties": true
+    },
+    "valuationModel": {
+      "type": "object",
+      "required": [
+        "currentPrice",
+        "scenarioPolicy",
+        "expectedTarget",
+        "expectedReturn",
+        "probabilityOfLoss",
+        "conditionalExpectedLoss",
+        "scenarios",
+        "twoX",
+        "entryPolicy"
+      ],
+      "properties": {
+        "currentPrice": {"type": "number", "exclusiveMinimum": 0},
+        "scenarioPolicy": {"$ref": "#/$defs/scenarioPolicy"},
+        "expectedTarget": {"type": "number", "minimum": 0},
+        "expectedReturn": {"type": "number"},
+        "probabilityOfLoss": {"type": "number", "minimum": 0, "maximum": 1},
+        "conditionalExpectedLoss": {"type": "number", "minimum": 0, "maximum": 1},
+        "scenarios": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/scenario"}
+        },
+        "twoX": {
+          "type": "object",
+          "required": ["verdict", "qualifyingProbability", "requiredPrice"],
+          "properties": {
+            "verdict": {"type": "string", "enum": ["credible", "bull_case_only", "not_credible"]},
+            "qualifyingProbability": {"type": "number", "minimum": 0, "maximum": 1},
+            "requiredPrice": {"type": "number", "minimum": 0}
+          },
+          "additionalProperties": true
+        },
+        "entryPolicy": {"$ref": "#/$defs/valuationEntryPolicy"}
+      },
+      "additionalProperties": true
+    },
+    "reportedCurrentPeriodAnchor": {
+      "type": "object",
+      "required": [
+        "value", "basis", "unit", "sourceIds", "primarySourceIds",
+        "periodStartDate", "periodEndDate"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {"type": "string", "const": "latest_twelve_months_reported"},
+        "unit": {"type": "string", "const": "reporting_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "periodStartDate": {"$ref": "#/$defs/date"},
+        "periodEndDate": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": false
+    },
+    "reportedPriorPeriodAnchor": {
+      "type": "object",
+      "required": [
+        "value", "basis", "unit", "sourceIds", "primarySourceIds",
+        "periodStartDate", "periodEndDate"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {"type": "string", "const": "prior_twelve_months_reported"},
+        "unit": {"type": "string", "const": "reporting_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "periodStartDate": {"$ref": "#/$defs/date"},
+        "periodEndDate": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": false
+    },
+    "reportedDilutedSharesAnchor": {
+      "type": "object",
+      "required": ["value", "basis", "unit", "sourceIds", "primarySourceIds"],
+      "properties": {
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"type": "string", "const": "latest_reported_diluted_weighted_average"},
+        "unit": {"type": "string", "const": "listed_security_equivalent_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "reportedAnchors": {
+      "type": "object",
+      "required": [
+        "ltmRevenue", "ltmOperatingIncome", "priorLtmRevenue",
+        "priorLtmOperatingIncome", "dilutedShares"
+      ],
+      "properties": {
+        "ltmRevenue": {"$ref": "#/$defs/reportedCurrentPeriodAnchor"},
+        "ltmOperatingIncome": {"$ref": "#/$defs/reportedCurrentPeriodAnchor"},
+        "priorLtmRevenue": {"$ref": "#/$defs/reportedPriorPeriodAnchor"},
+        "priorLtmOperatingIncome": {"$ref": "#/$defs/reportedPriorPeriodAnchor"},
+        "dilutedShares": {"$ref": "#/$defs/reportedDilutedSharesAnchor"}
+      },
+      "additionalProperties": false
+    },
+    "valuationEligibilityAttempt": {
+      "type": "object",
+      "required": ["policyId", "methodVersion", "status", "reasonCodes", "sourceIds"],
+      "properties": {
+        "policyId": {
+          "type": "string",
+          "enum": [
+            "ordinary_reported_trend",
+            "ordinary_source_forward",
+            "issuer_adjusted_reported_trend"
+          ]
+        },
+        "methodVersion": {
+          "type": "string",
+          "enum": [
+            "source-anchored-relative-equity-operating-income-18m-v3",
+            "issuer-adjusted-reported-trend-relative-equity-operating-income-18m-v1"
+          ]
+        },
+        "status": {"type": "string", "const": "ineligible"},
+        "reasonCodes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "nonpositive_reported_operating_income",
+              "missing_same_horizon_forward_evidence",
+              "forward_anchor_not_source_supported",
+              "incomplete_issuer_adjusted_reconciliation",
+              "nonpositive_issuer_adjusted_operating_income"
+            ]
+          }
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"policyId": {"const": "issuer_adjusted_reported_trend"}}},
+          "then": {"properties": {"methodVersion": {"const": "issuer-adjusted-reported-trend-relative-equity-operating-income-18m-v1"}}},
+          "else": {"properties": {"methodVersion": {"const": "source-anchored-relative-equity-operating-income-18m-v3"}}}
+        }
+      ]
+    },
+    "valuationEligibility": {
+      "type": "object",
+      "required": [
+        "schemaVersion", "policySetVersion", "ticker", "asOfDate",
+        "marketDataAsOf", "status", "reasonCode", "reason", "policyAttempts",
+        "sourceIds", "unlockCondition"
+      ],
+      "properties": {
+        "schemaVersion": {"type": "string", "const": "valuation-eligibility-v1"},
+        "policySetVersion": {"type": "string", "const": "valuation-policy-set-v1"},
+        "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "marketDataAsOf": {"$ref": "#/$defs/date"},
+        "status": {"type": "string", "const": "ineligible"},
+        "reasonCode": {"type": "string", "const": "no_supported_valuation_policy"},
+        "reason": {"type": "string", "minLength": 1},
+        "policyAttempts": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/valuationEligibilityAttempt"},
+          "allOf": [
+            {"contains": {"properties": {"policyId": {"const": "ordinary_reported_trend"}}, "required": ["policyId"]}, "minContains": 1, "maxContains": 1},
+            {"contains": {"properties": {"policyId": {"const": "ordinary_source_forward"}}, "required": ["policyId"]}, "minContains": 1, "maxContains": 1},
+            {"contains": {"properties": {"policyId": {"const": "issuer_adjusted_reported_trend"}}, "required": ["policyId"]}, "minContains": 1, "maxContains": 1}
+          ]
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "unlockCondition": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "valuationModelResearchOnly": {
+      "type": "object",
+      "required": ["status", "currentPrice", "reportedAnchors", "eligibility"],
+      "properties": {
+        "status": {"type": "string", "const": "valuation_ineligible"},
+        "currentPrice": {"type": "number", "exclusiveMinimum": 0},
+        "reportedAnchors": {"$ref": "#/$defs/reportedAnchors"},
+        "eligibility": {"$ref": "#/$defs/valuationEligibility"}
+      },
+      "additionalProperties": false
+    },
+    "valuationEntryPolicy": {
+      "type": "object",
+      "required": [
+        "methodVersion",
+        "inputSha256",
+        "requiredExpectedReturn",
+        "maximumLossProbability",
+        "expectedTarget",
+        "baseTarget",
+        "expectedReturnCeiling",
+        "baseNonLossCeiling",
+        "lossProbabilityCeiling",
+        "valuationEntryCeiling",
+        "bindingConstraints",
+        "expectedReturnAtCeiling",
+        "lossProbabilityAtCeiling"
+      ],
+      "properties": {
+        "methodVersion": {"type": "string", "const": "valuation-entry-v1"},
+        "inputSha256": {"$ref": "#/$defs/sha256"},
+        "requiredExpectedReturn": {"type": "number", "const": 0.15},
+        "maximumLossProbability": {"type": "number", "const": 0.35},
+        "expectedTarget": {"type": "number", "minimum": 0},
+        "baseTarget": {"type": "number", "minimum": 0},
+        "expectedReturnCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "baseNonLossCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "lossProbabilityCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "valuationEntryCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "bindingConstraints": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["expected_return", "base_non_loss", "loss_probability"]
+          }
+        },
+        "expectedReturnAtCeiling": {"type": "number"},
+        "lossProbabilityAtCeiling": {"type": "number", "minimum": 0, "maximum": 0.35}
+      },
+      "additionalProperties": false
+    },
+    "actionableEntryPolicy": {
+      "type": "object",
+      "required": [
+        "methodVersion",
+        "valuationMethodVersion",
+        "valuationInputSha256",
+        "valuationEntryCeiling",
+        "technicalBuyRange",
+        "actionableBuyRange",
+        "bindingConstraint"
+      ],
+      "properties": {
+        "methodVersion": {"type": "string", "const": "valuation-technical-entry-v1"},
+        "valuationMethodVersion": {"type": "string", "const": "valuation-entry-v1"},
+        "valuationInputSha256": {"$ref": "#/$defs/sha256"},
+        "valuationEntryCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "technicalBuyRange": {"$ref": "#/$defs/numberPair"},
+        "actionableBuyRange": {"$ref": "#/$defs/nullableNumberPair"},
+        "bindingConstraint": {
+          "type": "string",
+          "enum": ["technical", "valuation", "valuation_and_technical", "no_overlap"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicyAnchor": {
+      "type": "object",
+      "required": ["value", "basis", "unit", "sourceIds", "primarySourceIds"],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {"type": "string", "const": "latest_reported_diluted_weighted_average"},
+        "unit": {"type": "string", "const": "listed_security_equivalent_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1}
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicyCurrentReportedPeriodAnchor": {
+      "type": "object",
+      "required": [
+        "value", "basis", "unit", "sourceIds", "primarySourceIds",
+        "periodStartDate", "periodEndDate"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {
+          "type": "string",
+          "enum": [
+            "latest_twelve_months_reported",
+            "latest_twelve_months_company_adjusted"
+          ]
+        },
+        "unit": {"type": "string", "const": "reporting_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "periodStartDate": {"$ref": "#/$defs/date"},
+        "periodEndDate": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicyPriorReportedPeriodAnchor": {
+      "type": "object",
+      "required": [
+        "value", "basis", "unit", "sourceIds", "primarySourceIds",
+        "periodStartDate", "periodEndDate"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {"type": "string", "const": "prior_twelve_months_reported"},
+        "unit": {"type": "string", "const": "reporting_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "periodStartDate": {"$ref": "#/$defs/date"},
+        "periodEndDate": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicyForwardAnchor": {
+      "type": "object",
+      "required": [
+        "value", "basis", "unit", "sourceIds", "primarySourceIds",
+        "horizonEndDate", "observedAt"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {
+          "type": "string",
+          "enum": [
+            "consensus_median", "management_guidance_midpoint",
+            "reported_trend_extrapolation"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["reporting_currency_millions", "ratio"]
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray"},
+        "horizonEndDate": {"$ref": "#/$defs/date"},
+        "observedAt": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicyScenario": {
+      "type": "object",
+      "required": [
+        "id", "probability", "revenue", "revenueGrowth", "operatingMargin", "operatingIncome",
+        "operatingIncomeIndex", "relativeValuationFactor", "equityValueIndex",
+        "reportedDilutedShares", "applicableContingentDilutionEffectIds",
+        "applicableContingentDilutionEffects", "incrementalContingentShares",
+        "dilutedShares", "dilutionFactor", "preDilutionTargetPrice", "targetPrice", "return"
+      ],
+      "properties": {
+        "id": {"type": "string", "enum": ["bear", "base", "bull"]},
+        "probability": {"type": "number"},
+        "revenue": {"type": "number", "exclusiveMinimum": 0},
+        "revenueGrowth": {"type": "number"},
+        "operatingMargin": {"type": "number", "exclusiveMinimum": 0},
+        "operatingIncome": {"type": "number", "exclusiveMinimum": 0},
+        "operatingIncomeIndex": {"type": "number", "exclusiveMinimum": 0},
+        "relativeValuationFactor": {"type": "number", "exclusiveMinimum": 0},
+        "equityValueIndex": {"type": "number", "exclusiveMinimum": 0},
+        "reportedDilutedShares": {"type": "number", "exclusiveMinimum": 0},
+        "applicableContingentDilutionEffectIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "applicableContingentDilutionEffects": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/contingentDilutionEffect"}
+        },
+        "incrementalContingentShares": {"type": "number", "minimum": 0},
+        "dilutedShares": {"type": "number", "exclusiveMinimum": 0},
+        "dilutionFactor": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "preDilutionTargetPrice": {"type": "number", "exclusiveMinimum": 0},
+        "targetPrice": {"type": "number", "exclusiveMinimum": 0},
+        "return": {"type": "number"}
+      },
+      "additionalProperties": false
+    },
+    "contingentDilutionEffect": {
+      "type": "object",
+      "required": [
+        "effectId", "linkedEconomicEffectId", "scenarioIds", "incrementalShares",
+        "milestoneDescription", "sourceIds", "primarySourceIds"
+      ],
+      "properties": {
+        "effectId": {"type": "string", "minLength": 1},
+        "linkedEconomicEffectId": {"type": "string", "minLength": 1},
+        "scenarioIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "enum": ["bear", "base", "bull"]}
+        },
+        "incrementalShares": {"type": "number", "exclusiveMinimum": 0},
+        "milestoneDescription": {"type": "string", "minLength": 1},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "scenarioPolicy": {
+      "type": "object",
+      "required": [
+        "schemaVersion", "methodVersion", "ticker", "asOfDate",
+        "horizonMonths", "valuationDataQuality", "inputSha256", "inputs", "probabilityPolicy",
+        "sensitivityPolicy", "derived", "scenarios", "scenarioPolicySha256"
+      ],
+      "properties": {
+        "schemaVersion": {"type": "string", "const": "scenario-policy-v2"},
+        "methodVersion": {
+          "type": "string",
+          "const": "source-anchored-relative-equity-operating-income-18m-v3"
+        },
+        "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "horizonMonths": {"type": "integer", "const": 18},
+        "valuationDataQuality": {"type": "string", "const": "complete"},
+        "inputSha256": {"$ref": "#/$defs/sha256"},
+        "inputs": {
+          "type": "object",
+          "required": [
+            "schemaVersion", "ticker", "asOfDate", "horizonMonths", "forecastMode",
+            "currentPrice", "anchors", "contingentDilutionEffects"
+          ],
+          "properties": {
+            "schemaVersion": {"type": "string", "const": "scenario-policy-input-v2"},
+            "ticker": {"type": "string", "pattern": "^[A-Z][A-Z0-9.-]{0,11}$"},
+            "asOfDate": {"$ref": "#/$defs/date"},
+            "horizonMonths": {"type": "integer", "const": 18},
+            "forecastMode": {
+              "type": "string",
+              "enum": ["source_forward", "reported_trend"]
+            },
+            "currentPrice": {
+              "type": "object",
+              "required": ["value", "basis", "unit", "sourceIds", "primarySourceIds"],
+              "properties": {
+                "value": {"type": "number", "exclusiveMinimum": 0},
+                "basis": {"type": "string", "const": "frozen_market_close"},
+                "unit": {
+                  "type": "string",
+                  "const": "trading_currency_per_listed_security"
+                },
+                "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1},
+                "primarySourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1}
+              },
+              "additionalProperties": false
+            },
+            "anchors": {
+              "type": "object",
+              "required": [
+                "ltmRevenue", "ltmOperatingIncome", "priorLtmRevenue", "priorLtmOperatingIncome",
+                "forwardRevenue", "forwardOperatingMargin", "dilutedShares"
+              ],
+              "properties": {
+                "ltmRevenue": {"$ref": "#/$defs/scenarioPolicyCurrentReportedPeriodAnchor"},
+                "ltmOperatingIncome": {"$ref": "#/$defs/scenarioPolicyCurrentReportedPeriodAnchor"},
+                "priorLtmRevenue": {"$ref": "#/$defs/scenarioPolicyPriorReportedPeriodAnchor"},
+                "priorLtmOperatingIncome": {"$ref": "#/$defs/scenarioPolicyPriorReportedPeriodAnchor"},
+                "forwardRevenue": {"$ref": "#/$defs/scenarioPolicyForwardAnchor"},
+                "forwardOperatingMargin": {"$ref": "#/$defs/scenarioPolicyForwardAnchor"},
+                "dilutedShares": {"$ref": "#/$defs/scenarioPolicyAnchor"}
+              },
+              "additionalProperties": false
+            },
+            "contingentDilutionEffects": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/contingentDilutionEffect"}
+            }
+          },
+          "additionalProperties": false
+        },
+        "probabilityPolicy": {
+          "type": "object",
+          "required": ["bear", "base", "bull"],
+          "properties": {
+            "bear": {"type": "number", "const": 0.25},
+            "base": {"type": "number", "const": 0.5},
+            "bull": {"type": "number", "const": 0.25}
+          },
+          "additionalProperties": false
+        },
+        "sensitivityPolicy": {"type": "object"},
+        "derived": {"type": "object"},
+        "scenarios": {
+          "type": "array",
+          "prefixItems": [
+            {"$ref": "#/$defs/scenarioPolicyScenario"},
+            {"$ref": "#/$defs/scenarioPolicyScenario"},
+            {"$ref": "#/$defs/scenarioPolicyScenario"}
+          ],
+          "items": false,
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scenarioPolicySha256": {"$ref": "#/$defs/sha256"}
+      },
+      "additionalProperties": false
+    },
+    "technicalSetup": {
+      "type": "object",
+      "required": [
+        "instrumentId",
+        "methodVersion",
+        "inputSha256",
+        "asOfDate",
+        "currentPrice",
+        "indicatorInputs",
+        "indicators",
+        "supportAnchor",
+        "nearestSupport",
+        "nearestResistance",
+        "buyRange",
+        "posture",
+        "sourceIds",
+        "technicalSha256",
+        "rowCount",
+        "firstDate",
+        "lastDate"
+      ],
+      "properties": {
+        "instrumentId": {"type": "string", "minLength": 1},
+        "methodVersion": {"type": "string", "const": "technical-entry-v1"},
+        "inputSha256": {"$ref": "#/$defs/sha256"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "currentPrice": {"type": "number", "exclusiveMinimum": 0},
+        "indicatorInputs": {
+          "type": "object",
+          "required": [
+            "atrPeriod",
+            "rsiPeriod",
+            "movingAveragePeriods",
+            "supportLookback",
+            "pivotWindow",
+            "buyRangeAtrMultiple"
+          ],
+          "properties": {
+            "atrPeriod": {"type": "integer", "const": 14},
+            "rsiPeriod": {"type": "integer", "const": 14},
+            "movingAveragePeriods": {
+              "type": "array",
+              "prefixItems": [
+                {"type": "integer", "const": 20},
+                {"type": "integer", "const": 50},
+                {"type": "integer", "const": 200}
+              ],
+              "items": false,
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "supportLookback": {"type": "integer", "const": 126},
+            "pivotWindow": {"type": "integer", "const": 3},
+            "buyRangeAtrMultiple": {"type": "number", "const": 0.5}
+          },
+          "additionalProperties": false
+        },
+        "indicators": {
+          "type": "object",
+          "required": ["atr14", "rsi14", "sma20", "sma50", "sma200"],
+          "properties": {
+            "atr14": {"type": "number", "minimum": 0},
+            "rsi14": {"type": "number", "minimum": 0, "maximum": 100},
+            "sma20": {"type": "number", "exclusiveMinimum": 0},
+            "sma50": {"type": "number", "exclusiveMinimum": 0},
+            "sma200": {"type": "number", "exclusiveMinimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "supportAnchor": {
+          "type": "object",
+          "required": ["kind", "price", "date"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["pivot_low", "sma20", "sma50", "sma200", "range_low_20"]
+            },
+            "price": {"type": "number", "exclusiveMinimum": 0},
+            "date": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+          },
+          "additionalProperties": false
+        },
+        "nearestSupport": {"type": "number", "minimum": 0},
+        "nearestResistance": {"type": "number", "minimum": 0},
+        "buyRange": {"$ref": "#/$defs/numberPair"},
+        "posture": {
+          "type": "string",
+          "enum": ["entry_supported", "wait_for_retest", "wait_for_reclaim", "no_technical_entry"]
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray"},
+        "technicalSha256": {"$ref": "#/$defs/sha256"},
+        "rowCount": {"type": "integer", "minimum": 200},
+        "firstDate": {"$ref": "#/$defs/date"},
+        "lastDate": {"$ref": "#/$defs/date"}
+      },
+      "additionalProperties": true
+    },
+    "businessEvidenceClass": {
+      "type": "string",
+      "enum": ["reported", "derived", "assumption", "backsolve", "allocation", "proxy", "scenario"]
+    },
+    "businessDriverIdArray": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "businessSourceIdArray": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "businessDrivers": {
+      "oneOf": [
+        {"$ref": "#/$defs/businessDriversV1"},
+        {"$ref": "#/$defs/businessDriversV2"}
+      ]
+    },
+    "businessDriversV1": {
+      "type": "object",
+      "required": ["modelVersion"],
+      "properties": {
+        "modelVersion": {"type": "string", "const": "business-drivers-v1"},
+        "modelSha256": {"$ref": "#/$defs/sha256"},
+        "modelAsOfDate": {"$ref": "#/$defs/date"},
+        "decisionAsOfDate": {"$ref": "#/$defs/date"},
+        "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]}
+      },
+      "additionalProperties": true
+    },
+    "businessArchetype": {
+      "type": "object",
+      "required": ["primary", "secondary", "rationale"],
+      "properties": {
+        "primary": {"$ref": "#/$defs/businessArchetypeValue"},
+        "secondary": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/businessArchetypeValue"}
+        },
+        "rationale": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessArchetypeValue": {
+      "type": "string",
+      "enum": [
+        "subscription_saas",
+        "usage_based",
+        "transactional",
+        "marketplace",
+        "hardware_systems",
+        "semiconductor",
+        "biopharma",
+        "financials",
+        "consumer",
+        "industrial",
+        "energy_resources",
+        "mixed",
+        "other"
+      ]
+    },
+    "businessDriversV2": {
+      "type": "object",
+      "required": [
+        "modelVersion",
+        "modelSha256",
+        "modelAsOfDate",
+        "decisionAsOfDate",
+        "modelStatus",
+        "dataQuality",
+        "headline",
+        "summary",
+        "evidenceBoundary",
+        "archetype",
+        "forecastPeriods",
+        "decisionIntegration",
+        "modules",
+        "drivers",
+        "kpis",
+        "forecastSeries",
+        "reconciliations",
+        "scenarios",
+        "sensitivities",
+        "monitoring",
+        "holdout",
+        "integratedTakeaways",
+        "investmentHandoff",
+        "checks"
+      ],
+      "properties": {
+        "modelVersion": {"type": "string", "const": "business-drivers-v2"},
+        "modelSha256": {"$ref": "#/$defs/sha256"},
+        "modelAsOfDate": {"$ref": "#/$defs/date"},
+        "decisionAsOfDate": {"$ref": "#/$defs/date"},
+        "modelStatus": {"type": "string", "minLength": 1},
+        "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
+        "headline": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1},
+        "evidenceBoundary": {"type": "string", "minLength": 1},
+        "googleSheetUrl": {"type": "string", "pattern": "^https://docs\\.google\\.com/spreadsheets/d/"},
+        "archetype": {"$ref": "#/$defs/businessArchetype"},
+        "forecastPeriods": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "decisionIntegration": {"$ref": "#/$defs/businessV2DecisionIntegration"},
+        "modules": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": {"$ref": "#/$defs/businessV2Module"}
+        },
+        "drivers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Driver"}
+        },
+        "kpis": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Kpi"}
+        },
+        "forecastSeries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2ForecastSeries"}
+        },
+        "reconciliations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Reconciliation"}
+        },
+        "scenarios": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/businessV2Scenario"}
+        },
+        "sensitivities": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Sensitivity"}
+        },
+        "monitoring": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Monitoring"}
+        },
+        "holdout": {"$ref": "#/$defs/businessV2Holdout"},
+        "integratedTakeaways": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Takeaway"}
+        },
+        "investmentHandoff": {"$ref": "#/$defs/businessV2InvestmentHandoff"},
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2Check"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "businessV2Module": {
+      "type": "object",
+      "required": ["moduleId", "lens", "label", "status", "rationale", "driverIds", "kpiIds", "sourceIds"],
+      "properties": {
+        "moduleId": {"type": "string", "minLength": 1},
+        "lens": {"type": "string", "enum": ["demand", "capacity", "product", "deployment_margin", "unit_economics"]},
+        "label": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "enum": ["modeled", "not_applicable", "insufficient_disclosure"]},
+        "rationale": {"type": "string", "minLength": 1},
+        "driverIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "kpiIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Driver": {
+      "type": "object",
+      "required": [
+        "driverId", "moduleId", "label", "mechanism", "evidenceClass",
+        "baseAssumption", "sensitivity", "investmentImplication", "sourceIds",
+        "contextClaimIds", "decisionBridgeIds"
+      ],
+      "properties": {
+        "driverId": {"type": "string", "minLength": 1},
+        "moduleId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "mechanism": {"type": "string", "minLength": 1},
+        "evidenceClass": {"$ref": "#/$defs/businessEvidenceClass"},
+        "baseAssumption": {"type": "string", "minLength": 1},
+        "sensitivity": {"type": "string", "minLength": 1},
+        "investmentImplication": {"type": "string", "minLength": 1},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"},
+        "contextClaimIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "decisionBridgeIds": {"$ref": "#/$defs/businessDriverIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Kpi": {
+      "type": "object",
+      "required": ["metricId", "moduleId", "label", "period", "value", "unit", "evidenceClass", "formula", "interpretation", "sourceIds"],
+      "properties": {
+        "metricId": {"type": "string", "minLength": 1},
+        "moduleId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "period": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1},
+        "evidenceClass": {"$ref": "#/$defs/businessEvidenceClass"},
+        "formula": {"type": "string", "minLength": 1},
+        "interpretation": {"type": "string", "minLength": 1},
+        "definition": {"type": "string", "minLength": 1},
+        "benchmarkComparability": {"type": "string", "minLength": 1},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2ForecastSeries": {
+      "type": "object",
+      "required": ["metricId", "label", "unit", "values", "evidenceClass", "sourceIds", "aggregationRole"],
+      "properties": {
+        "metricId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "minLength": 1},
+        "values": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "evidenceClass": {"$ref": "#/$defs/businessEvidenceClass"},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"},
+        "aggregationRole": {"type": "string", "enum": ["primary", "component", "allocation", "transfer"]},
+        "decisionRole": {"type": "string", "enum": ["top_line", "profitability"]},
+        "reconciliationGroupId": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Reconciliation": {
+      "type": "object",
+      "required": ["groupId", "relationship", "tolerance"],
+      "properties": {
+        "groupId": {"type": "string", "minLength": 1},
+        "parentMetricId": {"type": "string", "minLength": 1},
+        "componentMetricIds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "relationship": {"type": "string", "enum": ["sum_to_parent", "non_additive_allocation", "transfer"]},
+        "transferMetricId": {"type": "string", "minLength": 1},
+        "sourceMetricId": {"type": "string", "minLength": 1},
+        "destinationMetricId": {"type": "string", "minLength": 1},
+        "netZero": {"type": "boolean"},
+        "tolerance": {"type": "number", "minimum": 0}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"relationship": {"enum": ["sum_to_parent", "non_additive_allocation"]}}, "required": ["relationship"]},
+          "then": {"required": ["parentMetricId", "componentMetricIds"]}
+        },
+        {
+          "if": {"properties": {"relationship": {"const": "transfer"}}, "required": ["relationship"]},
+          "then": {
+            "required": ["transferMetricId", "sourceMetricId", "destinationMetricId", "netZero"],
+            "properties": {"netZero": {"const": true}},
+            "not": {"anyOf": [{"required": ["parentMetricId"]}, {"required": ["componentMetricIds"]}]}
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "businessV2ScenarioOutput": {
+      "type": "object",
+      "required": ["metricId", "period", "value"],
+      "properties": {
+        "metricId": {"type": "string", "minLength": 1},
+        "period": {"type": "string", "minLength": 1},
+        "value": {"type": "number"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Scenario": {
+      "type": "object",
+      "required": ["id", "outputs", "interpretation"],
+      "properties": {
+        "id": {"type": "string", "enum": ["bear", "base", "bull"]},
+        "probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "outputs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/businessV2ScenarioOutput"}},
+        "interpretation": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Sensitivity": {
+      "type": "object",
+      "required": ["sensitivityId", "label", "change", "impact", "driverIds", "sourceIds"],
+      "properties": {
+        "sensitivityId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "change": {"type": "string", "minLength": 1},
+        "impact": {"type": "string", "minLength": 1},
+        "driverIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Monitoring": {
+      "type": "object",
+      "required": ["itemId", "observable", "threshold", "investmentImpact", "driverIds", "sourceIds"],
+      "properties": {
+        "itemId": {"type": "string", "minLength": 1},
+        "observable": {"type": "string", "minLength": 1},
+        "threshold": {"type": "string", "minLength": 1},
+        "investmentImpact": {"type": "string", "minLength": 1},
+        "driverIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2HoldoutRow": {
+      "type": "object",
+      "required": ["metricId", "label", "forecast", "actual", "error", "errorPct", "forecastSourceIds", "actualSourceIds"],
+      "properties": {
+        "metricId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "forecast": {"type": "number"},
+        "actual": {"type": "number"},
+        "error": {"type": "number"},
+        "errorPct": {"type": "number"},
+        "forecastSourceIds": {"$ref": "#/$defs/businessSourceIdArray"},
+        "actualSourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2HoldoutMetrics": {
+      "type": "object",
+      "required": ["totalForecast", "totalActual", "totalErrorPct", "componentWape", "offsettingErrorGap"],
+      "properties": {
+        "totalForecast": {"type": "number"},
+        "totalActual": {"type": "number"},
+        "totalErrorPct": {"type": "number"},
+        "componentWape": {"type": "number", "minimum": 0},
+        "offsettingErrorGap": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Holdout": {
+      "type": "object",
+      "required": ["disposition", "vintageId", "validationClaim", "forecastSourceIds", "actualSourceIds", "rows", "caveats"],
+      "properties": {
+        "disposition": {"type": "string", "enum": ["archived_ex_ante", "reconstructed_point_in_time", "prospective_pending", "not_applicable"]},
+        "vintageId": {"type": "string", "minLength": 1},
+        "cutoffDate": {"$ref": "#/$defs/date"},
+        "frozenAt": {"type": "string", "minLength": 10},
+        "forecastArtifactSha256": {"$ref": "#/$defs/sha256"},
+        "validationClaim": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "minLength": 1},
+        "forecastSourceIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "actualSourceIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "rows": {"type": "array", "items": {"$ref": "#/$defs/businessV2HoldoutRow"}},
+        "metrics": {"$ref": "#/$defs/businessV2HoldoutMetrics"},
+        "caveats": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"disposition": {"enum": ["archived_ex_ante", "reconstructed_point_in_time"]}}, "required": ["disposition"]},
+          "then": {
+            "required": ["cutoffDate", "frozenAt", "forecastArtifactSha256", "metrics"],
+            "properties": {
+              "forecastSourceIds": {"minItems": 1},
+              "actualSourceIds": {"minItems": 1},
+              "rows": {"minItems": 1}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"disposition": {"const": "prospective_pending"}}, "required": ["disposition"]},
+          "then": {
+            "required": ["cutoffDate", "frozenAt", "forecastArtifactSha256"],
+            "properties": {
+              "forecastSourceIds": {"minItems": 1},
+              "actualSourceIds": {"maxItems": 0},
+              "rows": {"maxItems": 0}
+            },
+            "not": {"required": ["metrics"]}
+          }
+        },
+        {
+          "if": {"properties": {"disposition": {"const": "not_applicable"}}, "required": ["disposition"]},
+          "then": {
+            "properties": {
+              "actualSourceIds": {"maxItems": 0},
+              "rows": {"maxItems": 0}
+            },
+            "not": {"required": ["metrics"]}
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "businessV2Takeaway": {
+      "type": "object",
+      "required": ["takeawayId", "headline", "finding", "investmentImplication", "evidenceClass", "driverIds", "contextClaimIds", "decisionBridgeIds", "sourceIds"],
+      "properties": {
+        "takeawayId": {"type": "string", "minLength": 1},
+        "headline": {"type": "string", "minLength": 1},
+        "finding": {"type": "string", "minLength": 1},
+        "investmentImplication": {"type": "string", "minLength": 1},
+        "evidenceClass": {"$ref": "#/$defs/businessEvidenceClass"},
+        "driverIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "contextClaimIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "decisionBridgeIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2HandoffMetric": {
+      "type": "object",
+      "required": ["metricId", "label", "value", "unit", "period", "interpretation"],
+      "properties": {
+        "metricId": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1},
+        "period": {"type": "string", "minLength": 1},
+        "interpretation": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessV2Boundary": {
+      "type": "object",
+      "required": ["headline", "detail", "investmentImplication", "sourceIds", "driverIds", "contextClaimIds", "decisionBridgeIds"],
+      "properties": {
+        "headline": {"type": "string", "minLength": 1},
+        "detail": {"type": "string", "minLength": 1},
+        "investmentImplication": {"type": "string", "minLength": 1},
+        "sourceIds": {"$ref": "#/$defs/businessSourceIdArray"},
+        "driverIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "contextClaimIds": {"$ref": "#/$defs/businessDriverIdArray"},
+        "decisionBridgeIds": {"$ref": "#/$defs/businessDriverIdArray"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2InvestmentHandoff": {
+      "type": "object",
+      "required": ["headlineMetrics", "boundary"],
+      "properties": {
+        "headlineMetrics": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/businessV2HandoffMetric"}},
+        "boundary": {"$ref": "#/$defs/businessV2Boundary"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2InputBinding": {
+      "type": "object",
+      "required": ["role", "driverMetricId", "driverPeriod", "driverValue", "valuationPath", "valuationValue", "unit"],
+      "properties": {
+        "role": {"type": "string", "enum": ["top_line", "profitability"]},
+        "driverMetricId": {"type": "string", "minLength": 1},
+        "driverPeriod": {"type": "string", "minLength": 1},
+        "driverValue": {"type": "number"},
+        "valuationPath": {"type": "string", "pattern": "^/valuationModel/"},
+        "valuationValue": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessV2DecisionIntegration": {
+      "type": "object",
+      "required": ["status", "explanation", "nextAction", "informs", "doesNotChange", "inputBindings"],
+      "properties": {
+        "status": {"type": "string", "enum": ["supplemental_not_incorporated", "reconciled_input"]},
+        "explanation": {"type": "string", "minLength": 1},
+        "nextAction": {"type": "string", "minLength": 1},
+        "informs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "doesNotChange": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "inputBindings": {"type": "array", "items": {"$ref": "#/$defs/businessV2InputBinding"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "supplemental_not_incorporated"}}, "required": ["status"]},
+          "then": {"properties": {"inputBindings": {"maxItems": 0}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "reconciled_input"}}, "required": ["status"]},
+          "then": {"properties": {"inputBindings": {"minItems": 2, "maxItems": 2}}}
+        }
+      ],
+      "additionalProperties": false
+    },
+    "businessV2Check": {
+      "type": "object",
+      "required": ["check", "status", "detail"],
+      "properties": {
+        "check": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "const": "OK"},
+        "detail": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "integratedViewCheck": {
+      "type": "object",
+      "required": ["check", "status", "detail"],
+      "properties": {
+        "check": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "const": "OK"},
+        "detail": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "gtmMarket": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "dataQuality", "headline", "summary", "evidenceBoundary",
+        "customerSegments", "userSegments", "buyerProfiles", "motions", "marketResearch",
+        "competitiveAlternatives", "sentiment", "integratedTakeaways", "monitoring", "checks"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "gtm-market-v1"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
+        "headline": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1},
+        "evidenceBoundary": {"type": "string", "minLength": 1},
+        "customerSegments": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "segmentId", "label", "definition", "needs", "economicProfile", "buyingMotion",
+              "sourceIds", "contextClaimIds", "businessDriverIds"
+            ],
+            "properties": {
+              "segmentId": {"type": "string", "minLength": 1},
+              "label": {"type": "string", "minLength": 1},
+              "definition": {"type": "string", "minLength": 1},
+              "needs": {"$ref": "#/$defs/stringArray"},
+              "economicProfile": {"type": "string", "minLength": 1},
+              "buyingMotion": {"type": "string", "minLength": 1},
+              "sourceIds": {"$ref": "#/$defs/stringArray"},
+              "contextClaimIds": {"$ref": "#/$defs/stringArray"},
+              "businessDriverIds": {"$ref": "#/$defs/stringArray"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "userSegments": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "userSegmentId", "label", "jobToBeDone", "adoptionTrigger", "usagePattern",
+              "influence", "segmentIds", "sourceIds", "contextClaimIds", "businessDriverIds"
+            ],
+            "properties": {
+              "userSegmentId": {"type": "string", "minLength": 1},
+              "label": {"type": "string", "minLength": 1},
+              "jobToBeDone": {"type": "string", "minLength": 1},
+              "adoptionTrigger": {"type": "string", "minLength": 1},
+              "usagePattern": {"type": "string", "minLength": 1},
+              "influence": {"type": "string", "enum": ["user", "champion", "admin", "decision_influencer"]},
+              "segmentIds": {"$ref": "#/$defs/stringArray"},
+              "sourceIds": {"$ref": "#/$defs/stringArray"},
+              "contextClaimIds": {"$ref": "#/$defs/stringArray"},
+              "businessDriverIds": {"$ref": "#/$defs/stringArray"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "buyerProfiles": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "buyerId", "label", "role", "budgetOwnership", "priorities", "objections",
+              "purchaseCriteria", "approvalPath", "segmentIds", "sourceIds", "contextClaimIds",
+              "businessDriverIds"
+            ],
+            "properties": {
+              "buyerId": {"type": "string", "minLength": 1},
+              "label": {"type": "string", "minLength": 1},
+              "role": {"type": "string", "minLength": 1},
+              "budgetOwnership": {"type": "string", "enum": ["owns", "influences", "none"]},
+              "priorities": {"$ref": "#/$defs/stringArray"},
+              "objections": {"$ref": "#/$defs/stringArray"},
+              "purchaseCriteria": {"$ref": "#/$defs/stringArray"},
+              "approvalPath": {"type": "string", "minLength": 1},
+              "segmentIds": {"$ref": "#/$defs/stringArray"},
+              "sourceIds": {"$ref": "#/$defs/stringArray"},
+              "contextClaimIds": {"$ref": "#/$defs/stringArray"},
+              "businessDriverIds": {"$ref": "#/$defs/stringArray"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "motions": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "motionId", "label", "entryPoint", "conversionPath", "salesAssistance",
+              "pricingPackaging", "successMeasure", "segmentIds", "userSegmentIds", "buyerIds",
+              "businessDriverIds", "sourceIds"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "marketResearch": {
+          "type": "object",
+          "required": ["categoryDefinition", "sizingStatus", "sizing", "categoryDynamics", "sourceIds"],
+          "properties": {
+            "categoryDefinition": {"type": "string", "minLength": 1},
+            "sizingStatus": {"type": "string", "enum": ["reported", "triangulated", "not_estimated"]},
+            "sizing": {"type": "array", "items": {"type": "object"}},
+            "categoryDynamics": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+            "sourceIds": {"$ref": "#/$defs/stringArray"}
+          },
+          "additionalProperties": false
+        },
+        "competitiveAlternatives": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "sentiment": {
+          "type": "object",
+          "required": ["asOfDate", "methodology", "sampleDescription", "limitations", "observations"],
+          "properties": {
+            "asOfDate": {"$ref": "#/$defs/date"},
+            "methodology": {"type": "string", "minLength": 1},
+            "sampleDescription": {"type": "string", "minLength": 1},
+            "limitations": {"$ref": "#/$defs/stringArray"},
+            "observations": {"type": "array", "minItems": 1, "items": {"type": "object"}}
+          },
+          "additionalProperties": false
+        },
+        "integratedTakeaways": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "monitoring": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "checks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/integratedViewCheck"}}
+      },
+      "additionalProperties": false
+    },
+    "leadershipExecution": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "dataQuality", "headline", "summary", "evidenceBoundary",
+        "executives", "challenges", "proofPoints", "assessments", "teamDesign", "monitoring", "checks"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "leadership-execution-v1"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
+        "headline": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1},
+        "evidenceBoundary": {"type": "string", "minLength": 1},
+        "executives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["executiveId", "name", "role", "roleStartDate", "roleDateBasis", "mandate", "sourceIds"],
+            "properties": {
+              "executiveId": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1},
+              "role": {"type": "string", "minLength": 1},
+              "roleStartDate": {"$ref": "#/$defs/date"},
+              "roleDateBasis": {"type": "string", "enum": ["effective", "announcement", "public_verification"]},
+              "mandate": {"type": "string", "minLength": 1},
+              "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+            },
+            "additionalProperties": false
+          }
+        },
+        "challenges": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "proofPoints": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "assessments": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "teamDesign": {
+          "type": "object",
+          "required": ["decisionRights", "successionDepth", "incentiveAlignment", "sourceIds"],
+          "properties": {
+            "decisionRights": {"type": "string", "minLength": 1},
+            "successionDepth": {"type": "string", "minLength": 1},
+            "incentiveAlignment": {"type": "string", "minLength": 1},
+            "sourceIds": {"$ref": "#/$defs/stringArray"}
+          },
+          "additionalProperties": false
+        },
+        "monitoring": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "checks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/integratedViewCheck"}}
+      },
+      "additionalProperties": false
+    },
+    "valuedDecisionPointerArray": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "/decision/recommendationClass", "/decision/technicalPosture", "/decision/twoXVerdict",
+          "/decision/expectedReturn", "/decision/lossProbability",
+          "/decision/valuationEntryCeiling", "/decision/falsifier"
+        ]
+      }
+    },
+    "researchOnlyDecisionPointerArray": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "/decision/investmentDecisionStatus", "/decision/technicalPosture",
+          "/decision/evidenceConfidence", "/decision/currentPrice",
+          "/decision/valuationStatusExplanation", "/decision/valuationUnlockCondition",
+          "/decision/falsifier"
+        ]
+      }
+    },
+    "executiveSummaryV1": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "decisionFieldPaths", "contextClaimIds", "businessTakeawayIds",
+        "gtmTakeawayIds", "leadershipChallengeIds", "watchReferences"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "executive-summary-v1"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "decisionFieldPaths": {"$ref": "#/$defs/valuedDecisionPointerArray"},
+        "contextClaimIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "businessTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "gtmTakeawayIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "leadershipChallengeIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "watchReferences": {
+          "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["kind", "id"],
+            "properties": {
+              "kind": {"type": "string", "enum": ["business_monitoring", "gtm_monitoring", "leadership_monitoring"]},
+              "id": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "executiveSummaryV2": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "decisionFieldPaths", "contextClaimIds", "businessTakeawayIds",
+        "gtmTakeawayIds", "leadershipChallengeIds", "watchReferences"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "executive-summary-v2"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "decisionFieldPaths": {"$ref": "#/$defs/researchOnlyDecisionPointerArray"},
+        "contextClaimIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "businessTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "gtmTakeawayIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "leadershipChallengeIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "watchReferences": {
+          "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["kind", "id"],
+            "properties": {
+              "kind": {"type": "string", "enum": ["business_monitoring", "gtm_monitoring", "leadership_monitoring"]},
+              "id": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "instrumentId",
+        "recommendationClass",
+        "vehicle",
+        "primaryDownside",
+        "falsifier",
+        "technicalPosture",
+        "twoXVerdict",
+        "currentPrice",
+        "expectedReturn",
+        "lossProbability",
+        "twoXRequiredPrice",
+        "valuationEntryCeiling",
+        "technicalBuyRange",
+        "actionableBuyRange",
+        "buyRange",
+        "entryPolicy",
+        "scenarios",
+        "dilution",
+        "sourceIds",
+        "claimIds",
+        "bridgeIds"
+      ],
+      "properties": {
+        "instrumentId": {"type": "string", "minLength": 1},
+        "recommendationClass": {"type": "string", "enum": ["buy", "watch", "avoid"]},
+        "vehicle": {"type": "string", "minLength": 1},
+        "primaryDownside": {"type": "string", "minLength": 1},
+        "falsifier": {"type": "string", "minLength": 1},
+        "technicalPosture": {
+          "type": "string",
+          "enum": ["entry_supported", "wait_for_retest", "wait_for_reclaim", "no_technical_entry"]
+        },
+        "twoXVerdict": {"type": "string", "enum": ["credible", "bull_case_only", "not_credible"]},
+        "currentPrice": {"type": "number", "exclusiveMinimum": 0},
+        "expectedReturn": {"type": "number"},
+        "lossProbability": {"type": "number", "minimum": 0, "maximum": 1},
+        "twoXRequiredPrice": {"type": "number", "minimum": 0},
+        "valuationEntryCeiling": {"type": "number", "exclusiveMinimum": 0},
+        "technicalBuyRange": {"$ref": "#/$defs/numberPair"},
+        "actionableBuyRange": {"$ref": "#/$defs/nullableNumberPair"},
+        "buyRange": {"$ref": "#/$defs/nullableNumberPair"},
+        "entryPolicy": {"$ref": "#/$defs/actionableEntryPolicy"},
+        "scenarios": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["scenarioId", "probability", "targetPrice"],
+            "properties": {
+              "scenarioId": {"type": "string", "enum": ["BEAR", "BASE", "BULL"]},
+              "probability": {"type": "number", "minimum": 0, "maximum": 1},
+              "targetPrice": {"type": "number", "minimum": 0}
+            },
+            "additionalProperties": true
+          }
+        },
+        "dilution": {
+          "type": "object",
+          "required": ["basicShares", "dilutedShares", "dilutionPct"],
+          "properties": {
+            "basicShares": {"type": "number", "exclusiveMinimum": 0},
+            "dilutedShares": {"type": "number", "exclusiveMinimum": 0},
+            "dilutionPct": {"type": "number", "minimum": 0}
+          },
+          "additionalProperties": true
+        },
+        "sourceIds": {"$ref": "#/$defs/stringArray"},
+        "claimIds": {"$ref": "#/$defs/stringArray"},
+        "bridgeIds": {"$ref": "#/$defs/stringArray"}
+      },
+      "additionalProperties": true
+    },
+    "decisionResearchOnly": {
+      "type": "object",
+      "required": [
+        "investmentDecisionStatus", "instrumentId", "evidenceConfidence",
+        "currentPrice", "technicalPosture", "technicalBuyRange",
+        "valuationStatusExplanation", "valuationUnlockCondition", "falsifier",
+        "technicalMonitoringCaveat", "sourceIds", "claimIds", "bridgeIds"
+      ],
+      "properties": {
+        "investmentDecisionStatus": {"type": "string", "const": "not_issued"},
+        "instrumentId": {"type": "string", "minLength": 1},
+        "evidenceConfidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "currentPrice": {"type": "number", "exclusiveMinimum": 0},
+        "technicalPosture": {
+          "type": "string",
+          "enum": ["entry_supported", "wait_for_retest", "wait_for_reclaim", "no_technical_entry"]
+        },
+        "technicalBuyRange": {"$ref": "#/$defs/numberPair"},
+        "valuationStatusExplanation": {"type": "string", "minLength": 1},
+        "valuationUnlockCondition": {"type": "string", "minLength": 1},
+        "falsifier": {"type": "string", "minLength": 1},
+        "technicalMonitoringCaveat": {"type": "string", "minLength": 1},
+        "thesis": {"type": "string", "minLength": 1},
+        "primaryDownside": {"type": "string", "minLength": 1},
+        "nextReview": {"type": "string", "minLength": 1},
+        "sourceIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "claimIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true},
+        "bridgeIds": {"$ref": "#/$defs/stringArray", "minItems": 1, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    }
+  }
+}

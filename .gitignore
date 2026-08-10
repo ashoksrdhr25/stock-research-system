@@ -1,0 +1,28 @@
+# Operator-owned delivery configuration
+/config/stock-research-delivery.json
+
+# Canonical research and generated release artifacts
+/outputs/
+/work/
+*.xlsx
+*.writeback.json
+*.inspect.ndjson
+*.sheet-readback.json
+*.driver-sheet-readback.json
+
+# Private staged report snapshots; keep the empty registry skeleton tracked
+/site/data/reports/*.json
+!/site/data/reports/publication-modes.json
+
+# Local build and dependency state
+/site/node_modules/
+/site/.next/
+/site/.vinext/
+/site/dist/
+/site/.wrangler/
+/.venv/
+/.pytest_cache/
+**/__pycache__/
+*.py[cod]
+*.log
+.DS_Store

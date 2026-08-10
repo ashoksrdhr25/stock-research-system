@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "experimental-package-status-v1",
+  "package": "stock-research-system-v15",
+  "channel": "experimental",
+  "qualificationStatus": "unqualified",
+  "promotionAuthorized": false,
+  "mayReplaceStable": false,
+  "installerSelectable": false,
+  "sourceCandidateFileCount": 48,
+  "qualification": {
+    "syntheticMechanicsTests": "passing",
+    "realPositiveCanary": "missing",
+    "realNegativeCanary": "missing"
+  },
+  "stablePackage": "../../skill"
+}

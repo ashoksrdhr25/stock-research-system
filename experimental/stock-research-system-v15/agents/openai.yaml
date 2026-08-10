@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stock Research System"
+  short_description: "Build integrated stock research across Sheets and Sites"
+  default_prompt: "Use $stock-research-system to discover and resume any active same-ticker run, research the company across Context, operating drivers, GTM, leadership, and investment analysis, then publish the verified main Sheet, conditional Driver Sheet, and private Sites report. If all qualified valuation policies are ineligible, publish the research-only release with valuation and the investment decision explicitly withheld."

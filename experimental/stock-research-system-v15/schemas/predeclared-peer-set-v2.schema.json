@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openai.local/stock-research/predeclared-peer-set-v2.schema.json",
+  "title": "Predeclared capital-intensive peer set V2",
+  "description": "The V1 frozen 5-12 pure-play peer chronology plus symmetric point-in-time share and controlled capital-claim ledgers. Cross-row identity, chronology, source, reconciliation, capex-intensity, horizon, EV, and yield gates are enforced by the V5 policy builder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "selection",
+    "selectionSha256",
+    "observationsFrozenAt",
+    "observations"
+  ],
+  "properties": {
+    "schemaVersion": {"const": "predeclared-peer-set-v2"},
+    "selection": {"$ref": "#/$defs/selection"},
+    "selectionSha256": {"$ref": "#/$defs/sha256"},
+    "observationsFrozenAt": {"$ref": "#/$defs/date"},
+    "observations": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 12,
+      "items": {"$ref": "#/$defs/peerObservation"}
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "nonblank": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sourceIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/nonblank"}
+    },
+    "optionalSourceIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/nonblank"}
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peerSetId",
+        "archetypeCode",
+        "selectionRuleVersion",
+        "frozenAt",
+        "selectedPeerIds",
+        "sourceIds"
+      ],
+      "properties": {
+        "peerSetId": {"$ref": "#/$defs/nonblank"},
+        "archetypeCode": {"$ref": "#/$defs/nonblank"},
+        "selectionRuleVersion": {
+          "const": "capital-intensive-pure-play-peer-selection-v1"
+        },
+        "frozenAt": {"$ref": "#/$defs/date"},
+        "selectedPeerIds": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/nonblank"}
+        },
+        "sourceIds": {"$ref": "#/$defs/sourceIds"}
+      }
+    },
+    "marketPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "observedAt"
+      ],
+      "properties": {
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"const": "frozen_market_close"},
+        "unit": {"const": "peer_currency_per_listed_security"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"},
+        "observedAt": {"$ref": "#/$defs/date"}
+      }
+    },
+    "balanceMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "balanceSheetDate"
+      ],
+      "properties": {
+        "value": {"type": "number", "minimum": 0},
+        "basis": {"const": "latest_reported"},
+        "unit": {"const": "peer_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"},
+        "balanceSheetDate": {"$ref": "#/$defs/date"}
+      }
+    },
+    "convertibleDebt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "balanceSheetDate"
+      ],
+      "properties": {
+        "value": {"type": "number", "minimum": 0},
+        "basis": {"const": "latest_reported_convertible_debt"},
+        "unit": {"const": "peer_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"},
+        "balanceSheetDate": {"$ref": "#/$defs/date"}
+      }
+    },
+    "reportedBasicShares": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "balanceSheetDate"
+      ],
+      "properties": {
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"const": "latest_reported_basic_shares_outstanding"},
+        "unit": {"const": "listed_security_equivalent_millions"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"},
+        "balanceSheetDate": {"$ref": "#/$defs/date"}
+      }
+    },
+    "reportedMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "periodStartDate",
+        "periodEndDate"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {
+          "enum": [
+            "latest_twelve_months_reported",
+            "latest_twelve_months_reported_cash_capex"
+          ]
+        },
+        "unit": {"const": "peer_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"},
+        "periodStartDate": {"$ref": "#/$defs/date"},
+        "periodEndDate": {"$ref": "#/$defs/date"}
+      }
+    },
+    "forwardMonetary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "horizonEndDate",
+        "observedAt",
+        "consensusSnapshotId"
+      ],
+      "properties": {
+        "value": {"type": "number"},
+        "basis": {"const": "consensus_median"},
+        "unit": {"const": "peer_currency_millions"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/optionalSourceIds"},
+        "horizonEndDate": {"$ref": "#/$defs/date"},
+        "observedAt": {"$ref": "#/$defs/date"},
+        "consensusSnapshotId": {"$ref": "#/$defs/nonblank"}
+      }
+    },
+    "forwardMargin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "basis",
+        "unit",
+        "sourceIds",
+        "primarySourceIds",
+        "horizonEndDate",
+        "observedAt",
+        "consensusSnapshotId"
+      ],
+      "properties": {
+        "value": {"type": "number", "minimum": 0, "maximum": 1},
+        "basis": {"const": "consensus_median"},
+        "unit": {"const": "ratio"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/optionalSourceIds"},
+        "horizonEndDate": {"$ref": "#/$defs/date"},
+        "observedAt": {"$ref": "#/$defs/date"},
+        "consensusSnapshotId": {"$ref": "#/$defs/nonblank"}
+      }
+    },
+    "pointInTimeBasicShares": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "basis", "sourceIds", "primarySourceIds"],
+      "properties": {
+        "value": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"const": "point_in_time_basic_shares_outstanding"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"}
+      }
+    },
+    "ordinaryClaim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claimId",
+        "claimType",
+        "incrementalShares",
+        "basis",
+        "sourceIds",
+        "primarySourceIds"
+      ],
+      "properties": {
+        "claimId": {"$ref": "#/$defs/nonblank"},
+        "claimType": {
+          "enum": [
+            "restricted_stock_units",
+            "performance_share_units_maximum",
+            "employee_options_gross",
+            "noncontingent_warrants_gross",
+            "other_equity_settled_gross"
+          ]
+        },
+        "incrementalShares": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"const": "gross_point_in_time_listed_security_equivalent_claim"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "basis", "sourceIds", "primarySourceIds"],
+      "properties": {
+        "status": {"const": "complete"},
+        "basis": {"const": "issuer_disclosed_equity_claim_universe"},
+        "sourceIds": {"$ref": "#/$defs/sourceIds"},
+        "primarySourceIds": {"$ref": "#/$defs/sourceIds"}
+      }
+    },
+    "shareCountBasis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "shareCountDate",
+        "unit",
+        "ordinaryDilutionDisposition",
+        "basicSharesOutstanding",
+        "ordinaryDilutiveClaims",
+        "coverage"
+      ],
+      "properties": {
+        "schemaVersion": {"const": "point-in-time-share-count-v1"},
+        "shareCountDate": {"$ref": "#/$defs/date"},
+        "unit": {"const": "listed_security_equivalent_millions"},
+        "ordinaryDilutionDisposition": {
+          "enum": ["complete_with_claims", "complete_no_claims"]
+        },
+        "basicSharesOutstanding": {"$ref": "#/$defs/pointInTimeBasicShares"},
+        "ordinaryDilutiveClaims": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ordinaryClaim"}
+        },
+        "coverage": {"$ref": "#/$defs/coverage"}
+      }
+    },
+    "peerObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peerId",
+        "ultimateParentId",
+        "ticker",
+        "currency",
+        "purePlay",
+        "archetypeCode",
+        "currentPrice",
+        "basicSharesOutstanding",
+        "cashAndEquivalents",
+        "totalDebt",
+        "convertibleDebt",
+        "leaseLiabilities",
+        "preferredEquity",
+        "nonControllingInterests",
+        "ltmRevenue",
+        "ltmCashCapex",
+        "forwardRevenue",
+        "forwardGrossMargin",
+        "shareCountBasis",
+        "capitalClaimBasis",
+        "sourceIds"
+      ],
+      "properties": {
+        "peerId": {"$ref": "#/$defs/nonblank"},
+        "ultimateParentId": {"$ref": "#/$defs/nonblank"},
+        "ticker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9.-]+$"
+        },
+        "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "purePlay": {"const": true},
+        "archetypeCode": {"$ref": "#/$defs/nonblank"},
+        "currentPrice": {"$ref": "#/$defs/marketPrice"},
+        "basicSharesOutstanding": {"$ref": "#/$defs/reportedBasicShares"},
+        "cashAndEquivalents": {"$ref": "#/$defs/balanceMonetary"},
+        "totalDebt": {"$ref": "#/$defs/balanceMonetary"},
+        "convertibleDebt": {"$ref": "#/$defs/convertibleDebt"},
+        "leaseLiabilities": {"$ref": "#/$defs/balanceMonetary"},
+        "preferredEquity": {"$ref": "#/$defs/balanceMonetary"},
+        "nonControllingInterests": {"$ref": "#/$defs/balanceMonetary"},
+        "ltmRevenue": {"$ref": "#/$defs/reportedMonetary"},
+        "ltmCashCapex": {"$ref": "#/$defs/reportedMonetary"},
+        "forwardRevenue": {"$ref": "#/$defs/forwardMonetary"},
+        "forwardGrossMargin": {"$ref": "#/$defs/forwardMargin"},
+        "shareCountBasis": {"$ref": "#/$defs/shareCountBasis"},
+        "capitalClaimBasis": {
+          "$ref": "controlled-capital-claims-v1.schema.json"
+        },
+        "sourceIds": {"$ref": "#/$defs/sourceIds"}
+      }
+    }
+  }
+}

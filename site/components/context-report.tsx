@@ -132,7 +132,7 @@ export function ContextReport({ report }: { report: StockResearchSnapshot }) {
             {isResearchOnly ? (
               <div className="context-scope-banner research-only-banner" role="note">
                 <strong>Operating context published; valuation unavailable</strong>
-                <span>This view owns the causal business history, strategic constraints, and operating proof. The Research Conclusion explains why no investment rating or target has been issued.</span>
+                <span>This view owns the causal business history, strategic constraints, and operating proof. The research-only Investment Memo preserves the full evidence dossier and explains why no investment rating or target has been issued.</span>
               </div>
             ) : null}
             <div className="context-hero-grid">
@@ -150,7 +150,7 @@ export function ContextReport({ report }: { report: StockResearchSnapshot }) {
             <div className="context-operating-handoff">
               <div className="context-operating-heading">
                 <div><span className="eyebrow">From business machine to forecast</span><h2>Carry the operating proof forward</h2></div>
-                <p>Context selects the causal drivers and failure modes. Business Drivers tests the operating path; the {isResearchOnly ? "Research Conclusion records why valuation is unavailable" : "Investment Memo decides what that evidence is worth"}.</p>
+                <p>Context selects the causal drivers and failure modes. Business Drivers tests the operating path; the {isResearchOnly ? "research-only Investment Memo records the evidence and valuation boundary" : "Investment Memo decides what that evidence is worth"}.</p>
               </div>
               <div className="context-operating-status">
                 <div>
@@ -166,7 +166,7 @@ export function ContextReport({ report }: { report: StockResearchSnapshot }) {
               </div>
               <div className="context-operating-actions">
                 {report.businessDrivers ? <Link href={`/research/${report.identity.ticker}?view=drivers`}>Open Business Drivers →</Link> : null}
-                <Link href={`/research/${report.identity.ticker}?view=investment`}>{isResearchOnly ? "Open Research Conclusion" : "Open Investment Memo"} →</Link>
+                <Link href={`/research/${report.identity.ticker}?view=investment`}>{isResearchOnly ? "Open Evidence & Risk Dossier" : "Open Investment Memo"} →</Link>
               </div>
             </div>
             <div className="context-central-question">

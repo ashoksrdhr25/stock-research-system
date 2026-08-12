@@ -1,5 +1,6 @@
 # Operator-owned delivery configuration
 /config/stock-research-delivery.json
+/config/stock-research-capabilities.json
 
 # Canonical research and generated release artifacts
 /outputs/
@@ -9,6 +10,11 @@
 *.inspect.ndjson
 *.sheet-readback.json
 *.driver-sheet-readback.json
+*.provider-request.json
+*.provider-response.json
+*.provider-readback-envelope.json
+*.provider-readback-verification.json
+*.assembly-record.json
 
 # Private staged report snapshots; keep the empty registry skeleton tracked
 /site/data/reports/*.json
@@ -20,6 +26,8 @@
 /site/.vinext/
 /site/dist/
 /site/.wrangler/
+/.stock-research/
+/.research-runs/
 /.venv/
 /.pytest_cache/
 **/__pycache__/

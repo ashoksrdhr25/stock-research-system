@@ -181,7 +181,7 @@ function BusinessDriversReportV1({ report, model }: { report: StockResearchSnaps
               <i aria-hidden="true">→</i>
               <div><span>02 · Drivers</span><strong>What must be true</strong><small>Assumptions, formulas, cases, sensitivities</small></div>
               <i aria-hidden="true">→</i>
-              <Link href={`/research/${report.identity.ticker}?view=investment`}><span>03 · {report.publication.mode === "research_only" ? "Conclusion" : "Investment"}</span><strong>{report.publication.mode === "research_only" ? "Why valuation is unavailable" : "What changes the action"}</strong><small>{report.publication.mode === "research_only" ? "Policy boundary, evidence and next review" : "Valuation, triggers, falsifiers, entry"}</small></Link>
+              <Link href={`/research/${report.identity.ticker}?view=investment`}><span>03 · Investment Memo</span><strong>{report.publication.mode === "research_only" ? "Evidence, risks and valuation boundary" : "What changes the action"}</strong><small>{report.publication.mode === "research_only" ? "Full non-valuation dossier and next review" : "Valuation, triggers, falsifiers, entry"}</small></Link>
             </div>
             <div className="drivers-evidence-boundary"><strong>Evidence boundary</strong><p>{model.evidenceBoundary}</p><code>{model.modelSha256}</code></div>
           </section>
@@ -324,7 +324,7 @@ function BusinessDriversReportV1({ report, model }: { report: StockResearchSnaps
             <div className="drivers-checks"><span>Model controls</span>{model.checks.map((check) => <div key={check.check}><StatusPill value={check.status} /><strong>{check.check}</strong><small>{check.detail}</small></div>)}</div>
             <footer className="drivers-footer">
               <p>The driver workbook is formula-bearing and editable. It remains supplemental until its forecast inputs are reconciled into a new hash-bound research run.</p>
-              <div><Link href={contextHref}>Review Context</Link><Link href={`/research/${report.identity.ticker}?view=investment`}>Review {report.publication.mode === "research_only" ? "Research Conclusion" : "Investment Memo"}</Link>{report.links.driverModel ? <a href={report.links.driverModel} target="_blank" rel="noreferrer">Open formula model</a> : null}</div>
+              <div><Link href={contextHref}>Review Context</Link><Link href={`/research/${report.identity.ticker}?view=investment`}>Review {report.publication.mode === "research_only" ? "Evidence & Risk Dossier" : "Investment Memo"}</Link>{report.links.driverModel ? <a href={report.links.driverModel} target="_blank" rel="noreferrer">Open formula model</a> : null}</div>
             </footer>
           </section>
         </main>

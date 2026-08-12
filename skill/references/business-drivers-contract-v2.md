@@ -11,7 +11,8 @@ levels and cannot silently rewrite valuation.
 `business-drivers-v1` remains readable for historical packets. Build every new
 or materially revised model as `business-drivers-v2`, then normalize and
 validate it through `scripts/canonical_packet.py` before rendering the workbook
-or Sites report.
+or Sites report. Packet V1.9 adds a backwards-compatible hardened profile;
+older V2 payloads remain valid under their originating packet versions.
 
 ## Canonical shape
 
@@ -21,6 +22,8 @@ A V2 payload contains:
   headline, summary, and evidence boundary;
 - `archetype { primary, secondary[], rationale }` and ordered
   `forecastPeriods`;
+- for packet V1.9, a 12–18 month `forecastHorizon`, a material
+  `disclosureInventory[]`, and an executable `workbookModel`;
 - `modules[]`, `drivers[]`, flat `kpis[]`, `forecastSeries[]`, and
   `reconciliations[]`;
 - bear, base, and bull `scenarios[]`, plus `sensitivities[]` and `monitoring[]`;
@@ -29,8 +32,78 @@ A V2 payload contains:
 - `decisionIntegration { status, explanation, nextAction, informs[],
   doesNotChange[], inputBindings[] }`.
 
-The model hash is SHA-256 over deterministic JSON after removing
-`modelSha256`. A supplied hash that does not recalculate is a hard error.
+For legacy V2, `modelSha256` keeps its historical calculation. For packet V1.9,
+`economicModelSha256` is SHA-256 over deterministic economic JSON after
+removing both self-hashes and every delivery-only field; `modelSha256` remains
+its compatibility alias. Optional `deliveryBindingSha256` independently hashes
+the exact provider delivery binding. A supplied mismatch is a hard error.
+
+## Declare horizon and disclosure coverage
+
+Packet V1.9 `forecastHorizon` contains `startDate`, `endDate`, an integer
+`horizonMonths` from 12 through 18, every `coveredPeriodId`, and a rationale.
+The start equals `decisionAsOfDate`; the end must equal the declared number of
+calendar months later. The period IDs cover every forecast period exactly as a
+set. A table that only republishes the next quarter cannot be labeled a
+complete 12–18 month operating model.
+
+`disclosureInventory[]` contains at least one mechanism for every operating
+lens. Each mechanism states its ID, lens, label, materiality, status, rationale,
+sources, and modeled driver IDs. Status is `modeled`,
+`insufficient_disclosure`, or `not_applicable`; only the last uses
+`not_material`. Every modeled driver resolves to exactly one same-lens
+mechanism. This is a disclosure-aware completeness test, not a minimum KPI,
+row, or word count.
+
+## Executable workbook model
+
+Packet V1.9 may call the Driver Sheet editable only when `workbookModel` passes
+`scripts/workbook_model.py`. The graph uses schema
+`business-drivers-workbook-model-v1`:
+
+- `nodes[]` contains at least one `input` with a finite editable `value` and one
+  `formula` with constrained `+`, `-`, `*`, `/`, parentheses, numeric literals,
+  and `@{nodeId}` references;
+- every node carries ID, label, forecast period, unit, evidence class, and
+  source IDs;
+- formulas contain no functions, names, powers, code, or unresolved/repeated
+  references, and the graph is acyclic;
+- `outputBindings[]` covers every base forecast-series/period coordinate
+  exactly once; and
+- `scenarioOutputBindings[]` covers every bear/base/bull scenario output
+  coordinate exactly once.
+
+Each binding targets a formula node with matching period and unit and must
+recalculate to the published value at full precision. The canonical validator
+and workbook builder use this single grammar/evaluator; a renderer may compile
+the accepted graph to spreadsheet cell formulas but may not reinterpret it.
+
+## Separate economic and delivery identity
+
+Keep external Sheet identity out of the economic model hash. After the native
+Driver Sheet verifies, `deliveryBinding` records `economicModelSha256`,
+`spreadsheetId`, `googleSheetUrl`, `verifiedAt`, `readbackSha256`, and optional
+`sourceWorkbookSha256`; `deliveryBindingSha256` binds that exact object. A
+different spreadsheet or readback changes the delivery hash without changing
+the economic hash. `readbackSha256` is the SHA-256 of the raw external-provider
+response bytes (`providerReadback.responseSha256`), never the hash of a
+generated Driver-Sheet-readback wrapper that contains the binding itself.
+Provider-backed readback, not a caller-authored local JSON file, is the
+verification authority.
+
+For packet V1.9, the compatibility name `sourceWorkbookSha256` has one exact
+meaning: the byte SHA-256 of the exported nine-tab Driver XLSX. It equals the
+audit's `workbookSha256` and provider contract's `driverWorkbookSha256`; it
+never identifies the later fourteen-tab main workbook. The Driver XLSX does
+not embed its own byte hash. The direct audit calculates that hash after
+export, and the provider envelope, readback wrapper, canonical delivery
+binding, ResearchRun, and Sites audit all copy and compare it.
+
+This fixes the release order without a hash cycle: freeze the economic model,
+export and directly audit the Driver XLSX, create and read back the native
+Driver Sheet, add the verified delivery binding to the canonical packet, then
+build and audit the final fourteen-tab main workbook from those final canonical
+bytes. A provisional main workbook is neither required nor release evidence.
 
 ## Choose the archetype before the metrics
 

@@ -54,8 +54,10 @@ forbidden if any qualified attempt succeeds.
 
 ## Canonical packet
 
-Use canonical packet `packetVersion: 1.6` and
-`publication.mode: research_only`.
+Use canonical packet `packetVersion: 1.9` and
+`publication.mode: research_only` for every new public-v2 release. Preserved
+V1.6 research-only packets remain valid and immutable; reserved experimental
+V1.7/V1.8 packets retain their original semantics.
 
 The valuation object carries only the current market price, reported financial
 anchors, and the frozen eligibility payload. It has
@@ -91,10 +93,24 @@ seven paths:
 The technical range remains canonical for monitoring but is not a summary
 decision pointer. The renderer never synthesizes a recommendation.
 
+Research-only withholds only the valuation and security-decision outputs above.
+It does not collapse the Investment Memo. Packet V1.9 requires the full
+`analysisCoverage` ledger for Financials, Earnings & Catalysts, Balance Sheet,
+Market Landscape, Competition, Game Theory, Social/Customer Evidence, Business
+Drivers, GTM, and Leadership. Publish each populated nonvaluation family in the
+normal reader flow. When evidence is unavailable, show the exact
+`insufficient_disclosure` or `not_applicable` disposition, source set checked,
+omissions, and reader implication; never substitute an empty section or remove
+the family silently.
+
 Business Drivers V2 must remain `supplemental_not_incorporated` with empty
-valuation bindings. Its separate editable Driver Sheet is useful independent
-of valuation and is built and verified immediately after the driver model
-validates.
+valuation bindings. Its separate Driver Sheet is useful independent of
+valuation and is built and verified after the packet V1.9 horizon, disclosure
+inventory, and executable `workbookModel` validate; a preserved evidence-only
+V2 payload does not prove an editable formula model. Business Drivers itself is
+conditional: if reviewed disclosure cannot support that payload, omit it and
+publish the exact `analysisCoverage.business_drivers` disclosure gap without a
+placeholder Driver Sheet.
 
 ## Workbook and Sheet
 
@@ -119,9 +135,14 @@ ordered `CHK-001` through `CHK-006` semantics unchanged. Both profiles still
 require formulas, valid cached results, fixed tab order, 14 previews, and native
 Google Sheet readback.
 
+For packet V1.9, `Sources & Audit` also contains the physical ten-row
+`analysisCoverage` ledger. The workbook audit emits `analysisCoverageCells`,
+and the native-Sheet readback exact-matches it before `sheet_verified`.
+
 ## Sites
 
-Publish all normal reader views and both verified Sheet links when Business
+Publish all normal reader views, the complete nonvaluation Investment dossier,
+the analysis-coverage ledger, and both verified Sheet links when Business
 Drivers V2 exists. The default summary and Investment view must lead with:
 
 - “Research published; investment decision withheld”;
@@ -133,7 +154,9 @@ Display technical levels only as monitoring evidence. Never show a rating,
 target, expected return, 2x verdict, valuation-derived entry ceiling, or
 actionable buy range. Bind the Sites snapshot to the eligibility-artifact hash,
 publication mode, canonical hash, main Sheet readback, and conditional Driver
-Sheet readback.
+Sheet readback. For packet V1.9, bind `analysisCoverage` exact-equal to the
+canonical packet; the main workbook/native Sheet exposes the same ledger and
+audit sentinel.
 
 ## Run gates and handoff
 

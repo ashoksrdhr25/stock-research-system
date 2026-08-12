@@ -6,6 +6,12 @@ const RECOMMENDATION_CLASSES = new Set(["buy", "watch", "avoid"]);
 const EVIDENCE_CONFIDENCE_VALUES = new Set(["high", "medium", "low"]);
 const TECHNICAL_POSTURES = new Set(["entry_supported", "wait_for_retest", "wait_for_reclaim", "no_technical_entry"]);
 const TWO_X_VERDICTS = new Set(["credible", "bull_case_only", "not_credible"]);
+const ANALYSIS_COVERAGE_KEYS = [
+  "financials", "earnings_catalysts", "balance_sheet", "market_landscape", "competition",
+  "game_theory", "social_customer_evidence", "business_drivers", "gtm", "leadership",
+];
+const ANALYSIS_COVERAGE_STATUSES = new Set(["complete", "partial_with_explicit_gaps", "insufficient_disclosure", "not_applicable"]);
+const ANALYSIS_COVERAGE_MATERIALITY = new Set(["material", "supporting", "not_material"]);
 const SCENARIO_IDS = new Set(["bear", "base", "bull"]);
 const BUSINESS_ARCHETYPES = new Set([
   "subscription_saas", "usage_based", "transactional", "marketplace", "hardware_systems", "semiconductor",
@@ -400,6 +406,86 @@ function assertDataQuality(snapshot) {
     }
   });
   if (count === 0) fail("at least one dataQuality field is required");
+}
+
+function assertAnalysisCoverage(snapshot, schemaMatch, sourcesById) {
+  const requiresCoverage = Number(schemaMatch?.[1]) > 1 || (Number(schemaMatch?.[1]) === 1 && Number(schemaMatch?.[2]) >= 9);
+  if (snapshot.analysisCoverage === undefined) {
+    if (requiresCoverage) fail("site snapshot schema 1.9+ requires analysisCoverage");
+    return;
+  }
+  const coverage = exactKeys(snapshot.analysisCoverage, new Set(ANALYSIS_COVERAGE_KEYS), "analysisCoverage");
+  const evidencePresent = {
+    financials: snapshot.financials?.rows?.length > 0,
+    earnings_catalysts: snapshot.earnings?.rows?.length > 0 || snapshot.earnings?.catalysts?.length > 0,
+    balance_sheet: snapshot.balanceSheet?.history?.length > 0 || snapshot.balanceSheet?.debtSchedule?.length > 0 || snapshot.balanceSheet?.liquidity?.length > 0,
+    market_landscape: snapshot.marketLandscape?.lanes?.length > 0 || snapshot.marketLandscape?.historicalWinners?.length > 0,
+    competition: snapshot.competition?.powers?.length > 0 || snapshot.competition?.landscape?.length > 0,
+    game_theory: snapshot.gameTheory?.players?.length > 0 || snapshot.gameTheory?.games?.length > 0,
+    social_customer_evidence: snapshot.social?.length > 0 || snapshot.gtmMarket?.sentiment?.observations?.length > 0,
+    business_drivers: Boolean(snapshot.businessDrivers),
+    gtm: Boolean(snapshot.gtmMarket),
+    leadership: Boolean(snapshot.leadershipExecution),
+  };
+  const itemFields = new Set(["status", "materiality", "rationale", "sourceIds", "knownOmissions", "readerImplication"]);
+  for (const key of ANALYSIS_COVERAGE_KEYS) {
+    const item = exactKeys(coverage[key], itemFields, `analysisCoverage.${key}`);
+    const status = requireEnum(item.status, ANALYSIS_COVERAGE_STATUSES, `analysisCoverage.${key}.status`);
+    const materiality = requireEnum(item.materiality, ANALYSIS_COVERAGE_MATERIALITY, `analysisCoverage.${key}.materiality`);
+    requireText(item.rationale, `analysisCoverage.${key}.rationale`);
+    requireText(item.readerImplication, `analysisCoverage.${key}.readerImplication`);
+    const sourceIds = requireArray(item.sourceIds, `analysisCoverage.${key}.sourceIds`);
+    for (const sourceId of sourceIds) if (!sourcesById.has(requireText(sourceId, `analysisCoverage.${key}.sourceId`))) fail(`analysisCoverage.${key} references unknown source ${sourceId}`);
+    const omissions = requireArray(item.knownOmissions, `analysisCoverage.${key}.knownOmissions`);
+    omissions.forEach((omission, index) => requireText(omission, `analysisCoverage.${key}.knownOmissions.${index}`));
+    if (["complete", "partial_with_explicit_gaps", "insufficient_disclosure"].includes(status)) {
+      if (!["material", "supporting"].includes(materiality)) {
+        fail(`analysisCoverage.${key} ${status} requires material or supporting materiality`);
+      }
+      if (!sourceIds.length) fail(`analysisCoverage.${key} ${status} requires source IDs`);
+    }
+    if (status === "complete") {
+      if (omissions.length) fail(`analysisCoverage.${key} cannot be complete with known omissions`);
+      if (!evidencePresent[key]) fail(`analysisCoverage.${key} cannot be complete when its published surface is empty`);
+    }
+    if (status === "partial_with_explicit_gaps") {
+      if (!omissions.length) fail(`analysisCoverage.${key} must name its known omissions`);
+      if (!evidencePresent[key]) fail(`analysisCoverage.${key} cannot be partial when its published surface is empty`);
+    }
+    if (status === "insufficient_disclosure" && !omissions.length) {
+      fail(`analysisCoverage.${key} must name its known omissions`);
+    }
+    if (status === "not_applicable") {
+      if (materiality !== "not_material") fail(`analysisCoverage.${key} not_applicable requires not_material materiality`);
+      if (omissions.length) fail(`analysisCoverage.${key} not_applicable cannot carry known omissions`);
+      if (evidencePresent[key]) fail(`analysisCoverage.${key} cannot be not_applicable when its published surface is populated`);
+    }
+  }
+}
+
+function assertSitePresentation(snapshot) {
+  const presentation = snapshot.sitePresentation;
+  if (presentation === undefined) return;
+  if (!isRecord(presentation)) fail("sitePresentation must be an object");
+  const allowed = new Set(["profile", "title", "subtitle", "downloads"]);
+  const extras = Object.keys(presentation).filter((key) => !allowed.has(key));
+  if (extras.length) fail(`sitePresentation has unsupported fields: ${extras.join(", ")}`);
+  const profile = requireEnum(presentation.profile, new Set(["library", "single_ticker_distribution"]), "sitePresentation.profile");
+  if (presentation.title !== undefined) requireText(presentation.title, "sitePresentation.title");
+  if (presentation.subtitle !== undefined) requireText(presentation.subtitle, "sitePresentation.subtitle");
+  const downloads = requireArray(presentation.downloads || [], "sitePresentation.downloads");
+  if (profile === "library" && downloads.length) fail("library sitePresentation cannot publish distribution downloads");
+  const ids = new Set();
+  for (const [index, resource] of downloads.entries()) {
+    exactKeys(resource, new Set(["id", "label", "url", "kind", "sha256"]), `sitePresentation.downloads.${index}`);
+    const id = requireText(resource.id, `sitePresentation.downloads.${index}.id`);
+    if (ids.has(id)) fail(`sitePresentation download ${id} is duplicated`);
+    ids.add(id);
+    requireText(resource.label, `sitePresentation download ${id} label`);
+    if (!/^\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(requireText(resource.url, `sitePresentation download ${id} url`))) fail(`sitePresentation download ${id} must use a safe /downloads/ URL`);
+    requireEnum(resource.kind, new Set(["audit_workbook", "driver_workbook", "management_brief", "other"]), `sitePresentation download ${id} kind`);
+    requireSha256(resource.sha256, `sitePresentation download ${id} sha256`);
+  }
 }
 
 function assertChecks(snapshot) {
@@ -1970,6 +2056,7 @@ function assertBusinessDriversV2(snapshot, analysisDate, model) {
   if (model.googleSheetUrl !== undefined && model.googleSheetUrl !== snapshot.links.driverModel) fail("businessDrivers.googleSheetUrl differs from the published driver-model link");
   const schemaMatch = String(snapshot.schemaVersion || "").match(/^(\d+)\.(\d+)$/);
   if (!schemaMatch || Number(schemaMatch[1]) < 1 || (Number(schemaMatch[1]) === 1 && Number(schemaMatch[2]) < 4)) fail("business-drivers-v2 requires site snapshot schema version 1.4 or newer");
+  const requiresV19DriverBinding = Number(schemaMatch[1]) > 1 || (Number(schemaMatch[1]) === 1 && Number(schemaMatch[2]) >= 9);
   const sheetLinkId = String(snapshot.links?.googleSheet || "").match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([^/?#]+)/i)?.[1];
   const sheetAudit = snapshot.audit?.sheet;
   if (!sheetAudit || !sheetLinkId || sheetAudit.spreadsheetId !== sheetLinkId || String(sheetAudit.url || "").match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([^/?#]+)/i)?.[1] !== sheetLinkId) {
@@ -1984,6 +2071,38 @@ function assertBusinessDriversV2(snapshot, analysisDate, model) {
   if (!isRecord(driverSheetAudit) || !driverSheetLinkId || driverSheetAudit.spreadsheetId !== driverSheetLinkId || driverSheetAuditId !== driverSheetLinkId) fail("business-drivers-v2 requires a verified driver Sheet audit binding that matches the published driver-model link");
   if (driverSheetAudit.modelSha256 !== model.modelSha256) fail("driver Sheet audit model hash differs from businessDrivers.modelSha256");
   if (driverSheetAudit.sourceWorkbookSha256 !== undefined && !/^[a-f0-9]{64}$/.test(driverSheetAudit.sourceWorkbookSha256)) fail("driver Sheet source workbook hash must be a lowercase SHA-256");
+  if (requiresV19DriverBinding) {
+    const economicModelSha256 = requireSha256(model.economicModelSha256, "businessDrivers.economicModelSha256");
+    if (economicModelSha256 !== model.modelSha256) fail("businessDrivers.economicModelSha256 must equal its modelSha256 compatibility alias");
+    const deliveryBindingSha256 = requireSha256(model.deliveryBindingSha256, "businessDrivers.deliveryBindingSha256");
+    const delivery = model.deliveryBinding;
+    const deliveryFields = new Set([
+      "economicModelSha256", "spreadsheetId", "googleSheetUrl", "verifiedAt", "readbackSha256",
+      ...(delivery?.sourceWorkbookSha256 !== undefined ? ["sourceWorkbookSha256"] : []),
+    ]);
+    exactKeys(delivery, deliveryFields, "businessDrivers.deliveryBinding");
+    if (delivery.economicModelSha256 !== economicModelSha256) fail("businessDrivers.deliveryBinding loses the economic model hash");
+    if (delivery.spreadsheetId !== driverSheetLinkId || delivery.googleSheetUrl !== snapshot.links.driverModel) fail("businessDrivers.deliveryBinding differs from the published Driver Sheet identity");
+    const deliveryVerifiedAt = requireText(delivery.verifiedAt, "businessDrivers.deliveryBinding.verifiedAt");
+    if (!Number.isFinite(Date.parse(deliveryVerifiedAt))) fail("businessDrivers.deliveryBinding.verifiedAt must be a valid timestamp");
+    const readbackSha256 = requireSha256(delivery.readbackSha256, "businessDrivers.deliveryBinding.readbackSha256");
+    if (delivery.sourceWorkbookSha256 !== undefined) requireSha256(delivery.sourceWorkbookSha256, "businessDrivers.deliveryBinding.sourceWorkbookSha256");
+    if (canonicalPolicySha256(delivery) !== deliveryBindingSha256) fail("businessDrivers.deliveryBindingSha256 does not recalculate");
+
+    const driverAuditFields = new Set([
+      "spreadsheetId", "url", "verifiedAt", "modelSha256", "economicModelSha256",
+      "deliveryBindingSha256", "readbackSha256",
+      ...(delivery.sourceWorkbookSha256 !== undefined ? ["sourceWorkbookSha256"] : []),
+    ]);
+    exactKeys(driverSheetAudit, driverAuditFields, "audit.driverSheet");
+    if (driverSheetAudit.verifiedAt !== deliveryVerifiedAt
+      || driverSheetAudit.economicModelSha256 !== economicModelSha256
+      || driverSheetAudit.deliveryBindingSha256 !== deliveryBindingSha256
+      || driverSheetAudit.readbackSha256 !== readbackSha256
+      || driverSheetAudit.sourceWorkbookSha256 !== delivery.sourceWorkbookSha256) {
+      fail("audit.driverSheet differs from the packet 1.9 economic/delivery binding");
+    }
+  }
   const driverVerifiedAt = Date.parse(requireText(driverSheetAudit.verifiedAt, "audit.driverSheet.verifiedAt"));
   const snapshotGeneratedAt = Date.parse(requireText(snapshot.audit.generatedAt, "audit.generatedAt"));
   if (!Number.isFinite(driverVerifiedAt) || !Number.isFinite(snapshotGeneratedAt)) fail("driver Sheet verification and snapshot generation require valid timestamps");
@@ -2744,10 +2863,13 @@ const EXECUTIVE_DECISION_PATHS_V2 = new Set([
 ]);
 
 function assertAdditiveResearchViews(snapshot, analysisDate) {
-  const present = [snapshot.gtmMarket, snapshot.leadershipExecution, snapshot.executiveSummary].filter((value) => value !== undefined).length;
-  if (present === 0) return;
-  if (present !== 3) fail("GTM & Market, Leadership & Execution, and Executive Summary must publish together");
   const schemaMatch = String(snapshot.schemaVersion || "").match(/^(\d+)\.(\d+)$/);
+  const sparseCoverageViews = Boolean(schemaMatch)
+    && (Number(schemaMatch[1]) > 1 || (Number(schemaMatch[1]) === 1 && Number(schemaMatch[2]) >= 9));
+  const present = [snapshot.gtmMarket, snapshot.leadershipExecution, snapshot.executiveSummary].filter((value) => value !== undefined).length;
+  if (!sparseCoverageViews && present === 0) return;
+  if (!sparseCoverageViews && present !== 3) fail("GTM & Market, Leadership & Execution, and Executive Summary must publish together");
+  if (sparseCoverageViews && snapshot.executiveSummary === undefined) fail("site snapshot schema 1.9+ requires Executive Summary");
   if (!schemaMatch || Number(schemaMatch[1]) < 1 || (Number(schemaMatch[1]) === 1 && Number(schemaMatch[2]) < 5)) {
     fail("the additive research views require site snapshot schema version 1.5 or newer");
   }
@@ -2785,6 +2907,9 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
   };
 
   const gtm = snapshot.gtmMarket;
+  let takeawayIds = new Set();
+  let gtmMonitoringIds = new Set();
+  if (gtm !== undefined) {
   if (!isRecord(gtm) || gtm.version !== "gtm-market-v1") fail("gtmMarket requires version gtm-market-v1");
   const unknownGtmKeys = Object.keys(gtm).filter((key) => !GTM_MARKET_KEYS.has(key));
   if (unknownGtmKeys.length) fail(`gtmMarket has unsupported fields that could duplicate decision ownership: ${unknownGtmKeys.join(", ")}`);
@@ -2814,7 +2939,8 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     requireText(segment.buyingMotion, `GTM segment ${segment.segmentId} buyingMotion`);
     sourceIds(segment.sourceIds, `GTM segment ${segment.segmentId} sourceIds`);
     resolve(segment.contextClaimIds, claims, `GTM segment ${segment.segmentId} contextClaimIds`);
-    resolve(segment.businessDriverIds, drivers, `GTM segment ${segment.segmentId} businessDriverIds`, { nonEmpty: drivers.size > 0 });
+    if (drivers.size) resolve(segment.businessDriverIds, drivers, `GTM segment ${segment.segmentId} businessDriverIds`);
+    else ids(segment.businessDriverIds, `GTM segment ${segment.segmentId} businessDriverIds`, { nonEmpty: false });
   }
   for (const user of userRows) {
     requireText(user.label, `GTM user ${user.userSegmentId} label`);
@@ -2825,7 +2951,8 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     resolve(user.segmentIds, segmentIds, `GTM user ${user.userSegmentId} segmentIds`);
     sourceIds(user.sourceIds, `GTM user ${user.userSegmentId} sourceIds`);
     resolve(user.contextClaimIds, claims, `GTM user ${user.userSegmentId} contextClaimIds`);
-    resolve(user.businessDriverIds, drivers, `GTM user ${user.userSegmentId} businessDriverIds`, { nonEmpty: drivers.size > 0 });
+    if (drivers.size) resolve(user.businessDriverIds, drivers, `GTM user ${user.userSegmentId} businessDriverIds`);
+    else ids(user.businessDriverIds, `GTM user ${user.userSegmentId} businessDriverIds`, { nonEmpty: false });
   }
   for (const buyer of buyerRows) {
     requireText(buyer.label, `GTM buyer ${buyer.buyerId} label`);
@@ -2838,7 +2965,8 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     resolve(buyer.segmentIds, segmentIds, `GTM buyer ${buyer.buyerId} segmentIds`);
     sourceIds(buyer.sourceIds, `GTM buyer ${buyer.buyerId} sourceIds`);
     resolve(buyer.contextClaimIds, claims, `GTM buyer ${buyer.buyerId} contextClaimIds`);
-    resolve(buyer.businessDriverIds, drivers, `GTM buyer ${buyer.buyerId} businessDriverIds`, { nonEmpty: drivers.size > 0 });
+    if (drivers.size) resolve(buyer.businessDriverIds, drivers, `GTM buyer ${buyer.buyerId} businessDriverIds`);
+    else ids(buyer.businessDriverIds, `GTM buyer ${buyer.buyerId} businessDriverIds`, { nonEmpty: false });
   }
   for (const motion of motionRows) {
     requireText(motion.label, `GTM motion ${motion.motionId} label`);
@@ -2846,7 +2974,8 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     resolve(motion.segmentIds, segmentIds, `GTM motion ${motion.motionId} segmentIds`);
     resolve(motion.userSegmentIds, userIds, `GTM motion ${motion.motionId} userSegmentIds`);
     resolve(motion.buyerIds, buyerIds, `GTM motion ${motion.motionId} buyerIds`);
-    resolve(motion.businessDriverIds, drivers, `GTM motion ${motion.motionId} businessDriverIds`, { nonEmpty: drivers.size > 0 });
+    if (drivers.size) resolve(motion.businessDriverIds, drivers, `GTM motion ${motion.motionId} businessDriverIds`);
+    else ids(motion.businessDriverIds, `GTM motion ${motion.motionId} businessDriverIds`, { nonEmpty: false });
     sourceIds(motion.sourceIds, `GTM motion ${motion.motionId} sourceIds`);
   }
 
@@ -2898,7 +3027,7 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
 
   const takeawayRows = requireArray(gtm.integratedTakeaways, "gtmMarket.integratedTakeaways", { nonEmpty: true });
   assertUniqueIds(takeawayRows, "takeawayId", "GTM integrated takeaways");
-  const takeawayIds = new Set(takeawayRows.map((item) => item.takeawayId));
+  takeawayIds = new Set(takeawayRows.map((item) => item.takeawayId));
   for (const takeaway of takeawayRows) {
     for (const field of ["headline", "finding", "investmentImplication"]) requireText(takeaway[field], `GTM takeaway ${takeaway.takeawayId} ${field}`);
     const linkedCount = resolve(takeaway.segmentIds, segmentIds, `GTM takeaway ${takeaway.takeawayId} segmentIds`, { nonEmpty: false }).length
@@ -2907,13 +3036,14 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
       + resolve(takeaway.motionIds, motionIds, `GTM takeaway ${takeaway.takeawayId} motionIds`, { nonEmpty: false }).length;
     if (!linkedCount) fail(`GTM takeaway ${takeaway.takeawayId} must reference a segment, user, buyer, or motion`);
     resolve(takeaway.contextClaimIds, claims, `GTM takeaway ${takeaway.takeawayId} contextClaimIds`);
-    resolve(takeaway.businessDriverIds, drivers, `GTM takeaway ${takeaway.takeawayId} businessDriverIds`, { nonEmpty: drivers.size > 0 });
+    if (drivers.size) resolve(takeaway.businessDriverIds, drivers, `GTM takeaway ${takeaway.takeawayId} businessDriverIds`);
+    else ids(takeaway.businessDriverIds, `GTM takeaway ${takeaway.takeawayId} businessDriverIds`, { nonEmpty: false });
     resolve(takeaway.decisionBridgeIds, appliedBridges, `GTM takeaway ${takeaway.takeawayId} decisionBridgeIds`);
     sourceIds(takeaway.sourceIds, `GTM takeaway ${takeaway.takeawayId} sourceIds`);
   }
   const gtmMonitoringRows = requireArray(gtm.monitoring, "gtmMarket.monitoring", { nonEmpty: true });
   assertUniqueIds(gtmMonitoringRows, "itemId", "GTM monitoring");
-  const gtmMonitoringIds = new Set(gtmMonitoringRows.map((item) => item.itemId));
+  gtmMonitoringIds = new Set(gtmMonitoringRows.map((item) => item.itemId));
   for (const item of gtmMonitoringRows) {
     for (const field of ["observable", "threshold", "investmentImpact"]) requireText(item[field], `GTM monitoring ${item.itemId} ${field}`);
     resolve(item.takeawayIds, takeawayIds, `GTM monitoring ${item.itemId} takeawayIds`);
@@ -2924,8 +3054,12 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     if (!monitoredTakeawayIds.has(takeawayId)) fail(`GTM takeaway ${takeawayId} has no monitoring coverage`);
   }
   validateChecks(gtm.checks, "gtmMarket");
+  }
 
   const leadership = snapshot.leadershipExecution;
+  let challengeIds = new Set();
+  let leadershipMonitoringIds = new Set();
+  if (leadership !== undefined) {
   if (!isRecord(leadership) || leadership.version !== "leadership-execution-v1") fail("leadershipExecution requires version leadership-execution-v1");
   const unknownLeadershipKeys = Object.keys(leadership).filter((key) => !LEADERSHIP_EXECUTION_KEYS.has(key));
   if (unknownLeadershipKeys.length) fail(`leadershipExecution has unsupported fields that could duplicate decision ownership: ${unknownLeadershipKeys.join(", ")}`);
@@ -2943,9 +3077,9 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
   assertUniqueIds(proofRows, "proofPointId", "leadership proof points");
   assertUniqueIds(leadershipMonitoringRows, "itemId", "leadership monitoring");
   const executiveIds = new Set(executiveRows.map((item) => item.executiveId));
-  const challengeIds = new Set(challengeRows.map((item) => item.challengeId));
+  challengeIds = new Set(challengeRows.map((item) => item.challengeId));
   const proofIds = new Set(proofRows.map((item) => item.proofPointId));
-  const leadershipMonitoringIds = new Set(leadershipMonitoringRows.map((item) => item.itemId));
+  leadershipMonitoringIds = new Set(leadershipMonitoringRows.map((item) => item.itemId));
   for (const executive of executiveRows) {
     const unknownExecutiveKeys = Object.keys(executive).filter((key) => !LEADERSHIP_EXECUTIVE_KEYS.has(key));
     if (unknownExecutiveKeys.length) fail(`executive ${executive.executiveId} has unsupported fields: ${unknownExecutiveKeys.join(", ")}`);
@@ -2963,8 +3097,16 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     requireText(challenge.whyItMatters, `leadership challenge ${challenge.challengeId} whyItMatters`);
     ids(challenge.requiredCapabilities, `leadership challenge ${challenge.challengeId} requiredCapabilities`);
     resolve(challenge.contextClaimIds, claims, `leadership challenge ${challenge.challengeId} contextClaimIds`);
-    driverLinkedChallenges += resolve(challenge.businessDriverIds, drivers, `leadership challenge ${challenge.challengeId} businessDriverIds`, { nonEmpty: false }).length ? 1 : 0;
-    resolve(challenge.gtmTakeawayIds, takeawayIds, `leadership challenge ${challenge.challengeId} gtmTakeawayIds`);
+    const challengeDriverIds = drivers.size
+      ? resolve(challenge.businessDriverIds, drivers, `leadership challenge ${challenge.challengeId} businessDriverIds`, { nonEmpty: false })
+      : ids(challenge.businessDriverIds, `leadership challenge ${challenge.challengeId} businessDriverIds`, { nonEmpty: false });
+    driverLinkedChallenges += challengeDriverIds.length ? 1 : 0;
+    resolve(
+      challenge.gtmTakeawayIds,
+      takeawayIds,
+      `leadership challenge ${challenge.challengeId} gtmTakeawayIds`,
+      { nonEmpty: Boolean(gtm) },
+    );
     resolve(challenge.decisionBridgeIds, appliedBridges, `leadership challenge ${challenge.challengeId} decisionBridgeIds`);
   }
   if (drivers.size && !driverLinkedChallenges) fail("at least one leadership challenge must link to a business driver");
@@ -3006,6 +3148,7 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
   for (const field of ["decisionRights", "successionDepth", "incentiveAlignment"]) requireText(leadership.teamDesign[field], `leadership teamDesign ${field}`);
   sourceIds(leadership.teamDesign.sourceIds, "leadership teamDesign sourceIds");
   validateChecks(leadership.checks, "leadershipExecution");
+  }
 
   const summary = snapshot.executiveSummary;
   if (!isRecord(summary)) fail("executiveSummary is required");
@@ -3026,13 +3169,15 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     if (!decisionPaths.includes(requiredPath)) fail(`executiveSummary must reference canonical field ${requiredPath}`);
   }
   resolve(summary.contextClaimIds, claims, "executiveSummary.contextClaimIds", { maximum: 2 });
-  resolve(summary.gtmTakeawayIds, takeawayIds, "executiveSummary.gtmTakeawayIds", { maximum: 2 });
-  resolve(summary.leadershipChallengeIds, challengeIds, "executiveSummary.leadershipChallengeIds", { maximum: 2 });
-  resolve(summary.businessTakeawayIds, businessTakeaways, "executiveSummary.businessTakeawayIds", { nonEmpty: businessTakeaways.size > 0, maximum: 2 });
-  const watchReferences = requireArray(summary.watchReferences, "executiveSummary.watchReferences", { nonEmpty: true });
+  resolve(summary.gtmTakeawayIds, takeawayIds, "executiveSummary.gtmTakeawayIds", { nonEmpty: Boolean(gtm), maximum: 2 });
+  resolve(summary.leadershipChallengeIds, challengeIds, "executiveSummary.leadershipChallengeIds", { nonEmpty: Boolean(leadership), maximum: 2 });
+  if (businessTakeaways.size) resolve(summary.businessTakeawayIds, businessTakeaways, "executiveSummary.businessTakeawayIds", { maximum: 2 });
+  else ids(summary.businessTakeawayIds, "executiveSummary.businessTakeawayIds", { nonEmpty: false, maximum: 2 });
+  const businessMonitoringIds = new Set((snapshot.businessDrivers?.monitoring || []).map((item) => item.itemId));
+  const hasMonitoringSurface = businessMonitoringIds.size > 0 || gtmMonitoringIds.size > 0 || leadershipMonitoringIds.size > 0;
+  const watchReferences = requireArray(summary.watchReferences, "executiveSummary.watchReferences", { nonEmpty: hasMonitoringSurface });
   if (watchReferences.length > 3) fail("executiveSummary.watchReferences exceeds the 3-item summary limit");
   const watchKeys = new Set();
-  const businessMonitoringIds = new Set((snapshot.businessDrivers?.monitoring || []).map((item) => item.itemId));
   const watchMaps = {
     business_monitoring: businessMonitoringIds,
     gtm_monitoring: gtmMonitoringIds,
@@ -3044,7 +3189,8 @@ function assertAdditiveResearchViews(snapshot, analysisDate) {
     const key = `${kind}:${id}`;
     if (watchKeys.has(key)) fail(`executiveSummary watch reference ${key} is duplicated`);
     watchKeys.add(key);
-    if (!watchMaps[kind].has(id)) fail(`executiveSummary watch reference ${key} does not resolve`);
+    const legacyMissingBusinessMonitor = !sparseCoverageViews && kind === "business_monitoring" && !snapshot.businessDrivers;
+    if (!watchMaps[kind].has(id) && !legacyMissingBusinessMonitor) fail(`executiveSummary watch reference ${key} does not resolve`);
   }
 }
 
@@ -3056,6 +3202,7 @@ function assertLegacyCompatibility(snapshot, expectedTicker) {
   requireText(snapshot.identity.company, `${expectedTicker} company`);
   requireText(snapshot.identity.analysisDate, `${expectedTicker} analysis date`);
   requireText(snapshot.decision?.recommendation, `${expectedTicker} legacy recommendation`);
+  assertSitePresentation(snapshot);
   assertBasicPrivacy(snapshot);
 }
 
@@ -3088,12 +3235,18 @@ export function validatePublishedReport(snapshot, options = {}) {
   assertChecks(snapshot);
   assertContextShape(snapshot, analysisDate);
   const sourcesById = assertSources(snapshot, analysisDate);
+  assertAnalysisCoverage(snapshot, schemaMatch, sourcesById);
+  assertSitePresentation(snapshot);
   if (mode === "research_only") {
-    if ([snapshot.gtmMarket, snapshot.leadershipExecution, snapshot.executiveSummary].some((value) => value === undefined)) {
+    const sparseCoverageViews = Number(schemaMatch[1]) > 1 || (Number(schemaMatch[1]) === 1 && Number(schemaMatch[2]) >= 9);
+    if (!sparseCoverageViews && [snapshot.gtmMarket, snapshot.leadershipExecution, snapshot.executiveSummary].some((value) => value === undefined)) {
       fail("research-only reports require GTM & Market, Leadership & Execution, and Executive Summary views");
     }
-    if (snapshot.businessDrivers?.modelVersion !== "business-drivers-v2") {
-      fail("research-only reports require a business-drivers-v2 model with a verified Driver Sheet binding");
+    if (sparseCoverageViews && snapshot.executiveSummary === undefined) {
+      fail("research-only site snapshot schema 1.9+ requires Executive Summary");
+    }
+    if (snapshot.businessDrivers !== undefined && snapshot.businessDrivers?.modelVersion !== "business-drivers-v2") {
+      fail("research-only reports may omit Business Drivers, but a published model must be business-drivers-v2");
     }
     assertResearchOnlyContract(snapshot);
     assertResearchOnlyMarketAnchor(snapshot, analysisDate);

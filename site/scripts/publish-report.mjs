@@ -44,17 +44,70 @@ function validateDriverSheetReadbackBinding({ data, ticker, driverModelUrl, read
   }
   if (readback.ticker !== ticker || readback.runId !== data.runId) throw new Error("Driver Sheet readback ticker/run identity does not match the canonical packet");
   if (readback.nativeGoogleSheet !== true) throw new Error("Driver Sheet readback must verify a native Google Sheet");
-  if (readback.modelSha256 !== data.businessDrivers?.modelSha256) throw new Error("Driver Sheet readback model hash does not match businessDrivers.modelSha256");
+  const drivers = data.businessDrivers;
+  if (readback.modelSha256 !== drivers?.modelSha256) throw new Error("Driver Sheet readback model hash does not match businessDrivers.modelSha256");
   const verifiedAt = asText(readback.capturedAt);
   if (!verifiedAt) throw new Error("Driver Sheet readback must include capturedAt");
   const sourceWorkbookSha256 = asText(readback.sourceWorkbookSha256);
   if (sourceWorkbookSha256 && !/^[a-f0-9]{64}$/.test(sourceWorkbookSha256)) throw new Error("Driver Sheet readback sourceWorkbookSha256 must be a lowercase SHA-256");
-  return {
+  const legacyBinding = {
     spreadsheetId: sheetId,
     url: readback.spreadsheetUrl,
     verifiedAt,
     modelSha256: readback.modelSha256,
     ...(sourceWorkbookSha256 ? { sourceWorkbookSha256 } : {}),
+  };
+  const packetVersion = Number.parseFloat(asText(data.packetVersion));
+  if (!(Number.isFinite(packetVersion) && packetVersion >= 1.9)) return legacyBinding;
+
+  if (readback.schemaVersion !== "driver-sheet-readback-v2"
+    || readback.provider !== "google_sheets"
+    || readback.providerAuthenticityProvenByThisTool !== false
+    || readback.authorizesResearchRunTransitionByItself !== false) {
+    throw new Error("packet 1.9 Driver Sheet readback must preserve the verified external-provider trust boundary");
+  }
+
+  const economicModelSha256 = asText(drivers?.economicModelSha256);
+  const deliveryBindingSha256 = asText(drivers?.deliveryBindingSha256);
+  const deliveryBinding = drivers?.deliveryBinding;
+  if (!/^[a-f0-9]{64}$/.test(economicModelSha256) || economicModelSha256 !== drivers?.modelSha256) {
+    throw new Error("packet 1.9 Driver Sheet requires economicModelSha256 equal to businessDrivers.modelSha256");
+  }
+  if (!deliveryBinding || typeof deliveryBinding !== "object" || Array.isArray(deliveryBinding)) {
+    throw new Error("packet 1.9 Driver Sheet requires businessDrivers.deliveryBinding");
+  }
+  const expectedDeliveryKeys = new Set([
+    "economicModelSha256", "spreadsheetId", "googleSheetUrl", "verifiedAt", "readbackSha256",
+    ...(deliveryBinding.sourceWorkbookSha256 !== undefined ? ["sourceWorkbookSha256"] : []),
+  ]);
+  const deliveryKeys = Object.keys(deliveryBinding);
+  if (deliveryKeys.length !== expectedDeliveryKeys.size || deliveryKeys.some((key) => !expectedDeliveryKeys.has(key))) {
+    throw new Error("packet 1.9 businessDrivers.deliveryBinding has unsupported or missing fields");
+  }
+  const readbackSha256 = asText(readback.responseSha256);
+  if (!/^[a-f0-9]{64}$/.test(readbackSha256)) throw new Error("packet 1.9 Driver Sheet readback requires the raw provider response SHA-256");
+  if (asText(readback.readbackSha256) !== readbackSha256) {
+    throw new Error("packet 1.9 Driver Sheet readback wrapper differs from its raw provider response hash");
+  }
+  if (deliveryBinding.economicModelSha256 !== economicModelSha256
+    || deliveryBinding.spreadsheetId !== sheetId
+    || deliveryBinding.googleSheetUrl !== readback.spreadsheetUrl
+    || deliveryBinding.verifiedAt !== verifiedAt
+    || deliveryBinding.readbackSha256 !== readbackSha256
+    || asText(deliveryBinding.sourceWorkbookSha256) !== sourceWorkbookSha256) {
+    throw new Error("packet 1.9 businessDrivers.deliveryBinding differs from the verified Driver Sheet readback");
+  }
+  const calculatedDeliveryHash = createHash("sha256")
+    .update(JSON.stringify(canonicalJsonValue(deliveryBinding)), "utf8")
+    .digest("hex");
+  if (!/^[a-f0-9]{64}$/.test(deliveryBindingSha256) || deliveryBindingSha256 !== calculatedDeliveryHash) {
+    throw new Error("packet 1.9 businessDrivers.deliveryBindingSha256 does not recalculate");
+  }
+  return {
+    ...legacyBinding,
+    economicModelSha256,
+    deliveryBindingSha256,
+    readbackSha256,
   };
 }
 
@@ -254,6 +307,72 @@ const asNumberPair = (value) => {
   if (pair.some((item) => item === null)) throw new TypeError("Expected a two-number price range");
   return pair;
 };
+const ANALYSIS_COVERAGE_KEYS = [
+  "financials", "earnings_catalysts", "balance_sheet", "market_landscape", "competition",
+  "game_theory", "social_customer_evidence", "business_drivers", "gtm", "leadership",
+];
+const ANALYSIS_COVERAGE_ITEM_KEYS = [
+  "status", "materiality", "rationale", "sourceIds", "knownOmissions", "readerImplication",
+];
+
+export function mapAnalysisCoverage(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rawKeys = Object.keys(raw);
+  const missing = ANALYSIS_COVERAGE_KEYS.filter((key) => !rawKeys.includes(key));
+  const extras = rawKeys.filter((key) => !ANALYSIS_COVERAGE_KEYS.includes(key));
+  if (missing.length || extras.length) {
+    throw new Error(`analysisCoverage requires exact families; missing=${missing.join(",") || "none"}, extras=${extras.join(",") || "none"}`);
+  }
+  return Object.fromEntries(ANALYSIS_COVERAGE_KEYS.map((key) => {
+    const item = raw[key];
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`analysisCoverage.${key} is required`);
+    const itemKeys = Object.keys(item);
+    const missingItemFields = ANALYSIS_COVERAGE_ITEM_KEYS.filter((field) => !itemKeys.includes(field));
+    const extraItemFields = itemKeys.filter((field) => !ANALYSIS_COVERAGE_ITEM_KEYS.includes(field));
+    if (missingItemFields.length || extraItemFields.length) {
+      throw new Error(`analysisCoverage.${key} requires exact fields; missing=${missingItemFields.join(",") || "none"}, extras=${extraItemFields.join(",") || "none"}`);
+    }
+    return [key, {
+      status: asText(item.status),
+      materiality: asText(item.materiality),
+      rationale: asText(item.rationale),
+      sourceIds: asIdArray(item.sourceIds),
+      knownOmissions: asTextArray(item.knownOmissions),
+      readerImplication: asText(item.readerImplication),
+    }];
+  }));
+}
+
+function mapSitePresentation(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("--site-presentation must contain a JSON object");
+  const profile = asText(raw.profile);
+  if (!['library', 'single_ticker_distribution'].includes(profile)) throw new Error("site presentation profile is invalid");
+  return {
+    profile,
+    ...(asText(raw.title).trim() ? { title: asText(raw.title).trim() } : {}),
+    ...(asText(raw.subtitle).trim() ? { subtitle: asText(raw.subtitle).trim() } : {}),
+    downloads: (raw.downloads || []).map((resource, index) => ({
+      id: asText(resource.id),
+      label: asText(resource.label),
+      url: asText(resource.url),
+      kind: asText(resource.kind),
+      sha256: asText(resource.sha256),
+      _index: index,
+    })),
+  };
+}
+
+async function validateDistributionDownloads(presentation) {
+  const downloads = presentation.downloads || [];
+  for (const resource of downloads) {
+    if (!/^\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(resource.url)) throw new Error(`distribution download ${resource.id || resource._index} must use a safe /downloads/ path`);
+    if (!/^[a-f0-9]{64}$/.test(resource.sha256)) throw new Error(`distribution download ${resource.id || resource._index} requires a lowercase SHA-256`);
+    const bytes = await fs.readFile(path.join(siteRoot, "public", resource.url));
+    if (createHash("sha256").update(bytes).digest("hex") !== resource.sha256) throw new Error(`distribution download ${resource.id || resource._index} differs from its SHA-256 binding`);
+    delete resource._index;
+  }
+  return presentation;
+}
 const asScenarioId = (value) => {
   const id = asText(value).trim().toLowerCase();
   return ["bear", "base", "bull"].includes(id) ? id : "";
@@ -374,6 +493,18 @@ function mapBusinessDriversV2Payload(data, raw) {
   return {
     modelVersion: "business-drivers-v2",
     modelSha256: asText(raw.modelSha256),
+    ...(raw.economicModelSha256 !== undefined ? { economicModelSha256: asText(raw.economicModelSha256) } : {}),
+    ...(raw.deliveryBindingSha256 !== undefined ? { deliveryBindingSha256: asText(raw.deliveryBindingSha256) } : {}),
+    ...(raw.deliveryBinding !== undefined ? {
+      deliveryBinding: {
+        economicModelSha256: asText(raw.deliveryBinding?.economicModelSha256),
+        spreadsheetId: asText(raw.deliveryBinding?.spreadsheetId),
+        googleSheetUrl: asText(raw.deliveryBinding?.googleSheetUrl),
+        verifiedAt: asText(raw.deliveryBinding?.verifiedAt),
+        readbackSha256: asText(raw.deliveryBinding?.readbackSha256),
+        ...(raw.deliveryBinding?.sourceWorkbookSha256 !== undefined ? { sourceWorkbookSha256: asText(raw.deliveryBinding.sourceWorkbookSha256) } : {}),
+      },
+    } : {}),
     ...(raw.googleSheetUrl !== undefined ? { googleSheetUrl: asText(raw.googleSheetUrl) } : {}),
     modelAsOfDate: asText(raw.modelAsOfDate),
     decisionAsOfDate: asText(raw.decisionAsOfDate || data.researchDate),
@@ -1103,8 +1234,26 @@ function buildSnapshot(data, writeback, checks, args) {
   const gtmMarket = mapGtmMarketPayload(data);
   const leadershipExecution = mapLeadershipExecutionPayload(data);
   const executiveSummary = mapExecutiveSummaryPayload(data);
+  const analysisCoverage = mapAnalysisCoverage(data.analysisCoverage);
+  const packetVersion = Number.parseFloat(asText(data.packetVersion));
+  const isCoverageV2 = analysisCoverage !== null || (Number.isFinite(packetVersion) && packetVersion >= 1.9);
+  if (isCoverageV2) {
+    if (!executiveSummary) throw new Error("packet 1.9 publisher requires Executive Summary");
+    for (const [family, field, surface] of [
+      ["gtm", "gtmMarket", gtmMarket],
+      ["leadership", "leadershipExecution", leadershipExecution],
+    ]) {
+      const status = analysisCoverage?.[family]?.status;
+      if (["complete", "partial_with_explicit_gaps"].includes(status) && !surface) {
+        throw new Error(`analysisCoverage.${family}.status ${status} requires ${field}`);
+      }
+      if (status === "not_applicable" && surface) {
+        throw new Error(`analysisCoverage.${family}.status not_applicable requires ${field} to be absent`);
+      }
+    }
+  }
   const valuationEligibility = mapValuationEligibility(data);
-  const driverModelUrl = publicUrl(args["driver-model-url"] || data.businessDrivers?.googleSheetUrl);
+  const driverModelUrl = publicUrl(args["driver-model-url"] || data.businessDrivers?.deliveryBinding?.googleSheetUrl || data.businessDrivers?.googleSheetUrl);
   const scenarioBridgeIdsByName = valuation.contextBridgeIdsByScenario || valuation.scenarioContextBridgeIds || {};
   const rawScenarios = qualifiedPreprofit?.scenarioPolicy.scenarios || valuation.scenarioRows || valuation.scenarios || [];
   const scenarios = (isResearchOnly ? [] : rawScenarios).map((row) => Array.isArray(row) ? ({
@@ -1278,7 +1427,9 @@ function buildSnapshot(data, writeback, checks, args) {
       };
 
   return {
-    schemaVersion: isResearchOnly
+    schemaVersion: isCoverageV2
+      ? "1.9"
+      : isResearchOnly
       ? "1.6"
       : preprofitV5
         ? "1.8"
@@ -1299,6 +1450,8 @@ function buildSnapshot(data, writeback, checks, args) {
       valuationPolicyStatus: preprofitV5 ? PREPROFIT_V5_STATUS : preprofitV4 ? PREPROFIT_V4_STATUS : isFull ? "legacy_relative_unqualified" : isResearchOnly ? "policy_ineligible" : "legacy_unqualified",
       strongBuyAuthorized: false,
     },
+    ...(analysisCoverage ? { analysisCoverage } : {}),
+    ...(args._sitePresentation ? { sitePresentation: args._sitePresentation } : {}),
     ...(listedInstrument ? { listedInstrument } : {}),
     identity: {
       ticker: asText(data.ticker || args.ticker), company: asText(data.company || args.ticker),
@@ -1506,6 +1659,11 @@ function buildSnapshot(data, writeback, checks, args) {
           url: args._driverSheetBinding.url,
           verifiedAt: args._driverSheetBinding.verifiedAt,
           modelSha256: args._driverSheetBinding.modelSha256,
+          ...(args._driverSheetBinding.economicModelSha256 ? {
+            economicModelSha256: args._driverSheetBinding.economicModelSha256,
+            deliveryBindingSha256: args._driverSheetBinding.deliveryBindingSha256,
+            readbackSha256: args._driverSheetBinding.readbackSha256,
+          } : {}),
           ...(args._driverSheetBinding.sourceWorkbookSha256 ? { sourceWorkbookSha256: args._driverSheetBinding.sourceWorkbookSha256 } : {}),
         },
       } : {}),
@@ -1568,13 +1726,17 @@ async function main() {
   if (data.businessDrivers?.modelVersion === "business-drivers-v2") {
     if (!args["driver-sheet-readback"]) throw new Error("business-drivers-v2 publication requires --driver-sheet-readback after driver-model Sheet verification");
     const driverReadback = JSON.parse(await fs.readFile(path.resolve(args["driver-sheet-readback"]), "utf8"));
-    const driverModelUrl = publicUrl(args["driver-model-url"] || data.businessDrivers.googleSheetUrl);
+    const driverModelUrl = publicUrl(args["driver-model-url"] || data.businessDrivers.deliveryBinding?.googleSheetUrl || data.businessDrivers.googleSheetUrl);
     args._driverSheetBinding = validateDriverSheetReadbackBinding({
       data,
       ticker: args.ticker,
       driverModelUrl,
       readback: driverReadback,
     });
+  }
+  if (args["site-presentation"]) {
+    const presentation = mapSitePresentation(JSON.parse(await fs.readFile(path.resolve(args["site-presentation"]), "utf8")));
+    args._sitePresentation = await validateDistributionDownloads(presentation);
   }
   const snapshot = buildSnapshot(data, writeback, checks, args);
   assertContextIntegrity(snapshot);

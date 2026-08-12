@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "stock-research-skill-release-status-v1",
+  "channel": "release_candidate",
+  "version": "public-v2-rc",
+  "releaseContractVersion": "public-stock-research-v2",
+  "packetVersion": "1.9",
+  "qualificationStatus": "unqualified",
+  "promotionAuthorized": false,
+  "productionAuthority": false,
+  "installedByDefault": false,
+  "stableProductionVersion": "1.0.0",
+  "stableProductionTag": "v1.0.0",
+  "completionMeaning": "canary_mechanics_complete_only"
+}

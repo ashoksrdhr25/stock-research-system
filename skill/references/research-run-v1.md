@@ -110,6 +110,18 @@ or disappeared, validation preserves the completed manifest's recorded
 snapshot/deployment hashes instead of pretending the current bytes are the old
 release; all new releases must use a distinct immutable snapshot path.
 
+For a public-v2 packet V1.9 containing Business Drivers V2, `local_built` also
+requires `driverWorkbook`, `driverWorkbookAudit`, and `driverSheetReadback`.
+The Driver workbook is the exported nine-tab XLSX. Its direct audit must pass
+`business-drivers-workbook-audit-v2`, bind the canonical economic-model hash,
+recalculate its provider-contract hash, and prove the exact tab, formula,
+scenario-output, and visible-check observations. The readback must reproduce
+that exact provider contract and bind the raw provider request/response hashes.
+Its compatibility `sourceWorkbookSha256` equals the Driver XLSX artifact hash,
+not the fourteen-tab main workbook hash. The final canonical packet is frozen
+after this Driver delivery binding; the final main workbook is built afterward,
+so no provisional workbook or self-hash is part of the release graph.
+
 At `local_built`, require a lowercase 64-hex `skillRevisionSha256` and the bound workbook audit. The audit file must pass `stock-research-workbook-audit-v1`, bind its `workbookSha256` and `canonicalResearchSha256` to the artifact hashes, report at least one formula, contain no formula errors or failures, cover the fixed required formula cells, and contain exactly the six profile-specific ordered semantics from `workbook-audit-contract-v1.md`: `CHK-001` through `CHK-006` for valued releases or `RO-001` through `RO-006` for research-only releases.
 
 The canonical file itself must declare
@@ -121,6 +133,13 @@ identifier remains `canonical-research-packet-v1`. For `blocked_external`, compa
 the packet label with `externalBlock.previousDataQuality`; the manifest's active
 label remains `blocked`. A complete-run mismatch is a hard failure even when all
 artifact hashes are internally consistent.
+
+Every manifest created by public v2 records
+`releaseContractVersion: public-stock-research-v2`. Once that marker is
+present, the run may not reach `local_built` with any canonical packet version
+other than `1.9`. Preserved and already-active pre-v2 manifests without the
+marker retain their originating packet semantics; the marker is protected from
+patch updates and must not be removed to downgrade a new run.
 
 ## Immutable revisions and lineage
 
@@ -333,6 +352,10 @@ Every actionable price must be within 2% of `latest.price`. Every recalculation 
 
 ## External identities and presentation QA
 
+The following compact example shows the historical pre-packet-1.9 metadata
+shape. It remains readable for preserved runs; it is not the public-v2 authoring
+template.
+
 ```json
 {
   "sheet": {
@@ -410,9 +433,23 @@ precede `sheet.verifiedAt`. If any new binding field is present, the complete
 binding is required. Historical snapshots without release metadata or binding
 fields remain readable under the earlier contract.
 
+Packet V1.9 uses Executive Summary as the default and must not carry
+`contextDefault`. Its `sites` metadata requires `summaryDefault`, `summaryView`,
+`contextView`, `gtmView`, and `leadershipView` all `true`, plus exact
+`summaryRoute`, `contextRoute`, `gtmRoute`, and `leadershipRoute` values. GTM
+and Leadership flags describe navigable surfaces: when the rich canonical
+object is absent, the route renders the exact coverage-gap disposition. The
+Sites snapshot always exact-binds Executive Summary and independently
+preserves presence and exact content for GTM and Leadership.
+
 The five `drivers*` fields are optional for historical runs and required
-together whenever the Sites snapshot contains `businessDrivers`. The route must
-be `/research/{TICKER}?view=drivers`. Both `business-drivers-v1` and
+together whenever the Sites snapshot contains `businessDrivers`. For packet
+V1.9, canonical `businessDrivers` presence is authoritative: the Site cannot
+omit a canonical model or invent one when canonical records no model. When the
+canonical V2 model exists, all Driver route/view/model fields, the exact Sites
+payload, verified Driver link, provider-readback audit fields, and ResearchRun
+bindings are required. The route must be `/research/{TICKER}?view=drivers`.
+Both `business-drivers-v1` and
 `business-drivers-v2` are accepted; the model version, hash, and normalized
 `decisionIntegration.status` must match across run metadata, the canonical
 packet, and the exact Sites payload. Run metadata may carry the integration as

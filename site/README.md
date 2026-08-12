@@ -55,6 +55,8 @@ For a Business Drivers V2 report, also provide:
 --driver-model-url 'https://docs.google.com/spreadsheets/d/DRIVER_ID/edit'
 ```
 
+Packet 1.9 additionally binds `economicModelSha256`, `deliveryBindingSha256`, and `readbackSha256` into `audit.driverSheet`. The economic hash remains independent of the Google Sheet identity; the delivery hash changes when the verified provider readback or Sheet changes. Older Business Drivers V2 snapshots keep their original audit shape.
+
 For `research_only`, also provide the frozen valuation-eligibility artifact required by the publisher. Do not use legacy mode to bypass a failed current run.
 
 ## Sites hosting
@@ -79,6 +81,12 @@ Validated packets may expose:
 - Business Drivers & Projections
 - GTM & Market
 - Leadership & Execution
-- Investment Memo or research-only conclusion
+- Investment Memo, including the full non-valuation evidence dossier when publication is research-only
+
+## Public v2 coverage and optional distribution profile
+
+Packet 1.9+ snapshots must carry a top-level `analysisCoverage` ledger with exactly these families: `financials`, `earnings_catalysts`, `balance_sheet`, `market_landscape`, `competition`, `game_theory`, `social_customer_evidence`, `business_drivers`, `gtm`, and `leadership`. Every family has exactly `status`, `materiality`, `rationale`, `sourceIds`, `knownOmissions`, and `readerImplication`. The publisher and release validator reject missing, extra, unsupported, or internally inconsistent coverage fields. Older research-only snapshots may show a visibly labeled UI inference, but that inference never satisfies the packet 1.9 publication gate.
+
+A standalone single-ticker package may optionally pass `--site-presentation /path/to/site-presentation.json`. Use profile `single_ticker_distribution` and bind each download to a local `/downloads/<filename>` URL plus its lowercase SHA-256. The publisher verifies the actual file bytes under `public/downloads/` before adding a link. With no profile—or with the default `library` profile—the empty public template and multi-report library behave as before and expose no download controls.
 
 V15 controlled-capital-claims support remains dormant until a packet satisfies its exact source, peer-set, share-count, capital-claim, hash, workbook, and publication gates.

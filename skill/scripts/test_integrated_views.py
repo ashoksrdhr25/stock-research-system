@@ -272,6 +272,48 @@ class IntegratedViewsTests(unittest.TestCase):
             },
         }
 
+    def sparse_packet(
+        self,
+        *,
+        mode: str = "valued",
+        gtm_status: str = "insufficient_disclosure",
+        leadership_status: str = "insufficient_disclosure",
+        include_gtm: bool = False,
+        include_leadership: bool = False,
+    ) -> dict:
+        packet = self.packet()
+        packet["packetVersion"] = "1.9"
+        if mode == "research_only":
+            packet["publication"] = {"mode": "research_only"}
+            packet["executiveSummary"]["version"] = "executive-summary-v2"
+            packet["executiveSummary"]["decisionFieldPaths"] = sorted(
+                RESEARCH_ONLY_DECISION_POINTERS
+            )
+        packet["analysisCoverage"] = {
+            "gtm": {"status": gtm_status},
+            "leadership": {"status": leadership_status},
+        }
+        if not include_gtm:
+            del packet["gtmMarket"]
+            packet["executiveSummary"]["gtmTakeawayIds"] = []
+            packet["executiveSummary"]["watchReferences"] = [
+                row
+                for row in packet["executiveSummary"]["watchReferences"]
+                if row["kind"] != "gtm_monitoring"
+            ]
+            if include_leadership:
+                for challenge in packet["leadershipExecution"]["challenges"]:
+                    challenge["gtmTakeawayIds"] = []
+        if not include_leadership:
+            del packet["leadershipExecution"]
+            packet["executiveSummary"]["leadershipChallengeIds"] = []
+            packet["executiveSummary"]["watchReferences"] = [
+                row
+                for row in packet["executiveSummary"]["watchReferences"]
+                if row["kind"] != "leadership_monitoring"
+            ]
+        return packet
+
     def test_valid_trio_normalizes(self) -> None:
         packet = self.packet()
         normalized = normalize_integrated_views(packet)
@@ -283,6 +325,100 @@ class IntegratedViewsTests(unittest.TestCase):
         del packet["leadershipExecution"]
         with self.assertRaisesRegex(IntegratedViewsError, "all-or-none"):
             normalize_integrated_views(packet)
+
+    def test_v19_sparse_view_matrix_for_valued_and_research_only(self) -> None:
+        cases = (
+            ("insufficient_disclosure", False),
+            ("insufficient_disclosure", True),
+            ("complete", True),
+            ("partial_with_explicit_gaps", True),
+            ("not_applicable", False),
+        )
+        for mode in ("valued", "research_only"):
+            for gtm_status, include_gtm in cases:
+                for leadership_status, include_leadership in cases:
+                    with self.subTest(
+                        mode=mode,
+                        gtm=(gtm_status, include_gtm),
+                        leadership=(leadership_status, include_leadership),
+                    ):
+                        packet = self.sparse_packet(
+                            mode=mode,
+                            gtm_status=gtm_status,
+                            leadership_status=leadership_status,
+                            include_gtm=include_gtm,
+                            include_leadership=include_leadership,
+                        )
+                        self.assertEqual(validate_integrated_views(packet), [])
+                        normalized = normalize_integrated_views(packet)
+                        self.assertIn("executiveSummary", normalized)
+                        self.assertEqual("gtmMarket" in normalized, include_gtm)
+                        self.assertEqual(
+                            "leadershipExecution" in normalized,
+                            include_leadership,
+                        )
+
+    def test_v19_populated_and_not_applicable_dispositions_control_presence(self) -> None:
+        missing_required = self.sparse_packet(
+            gtm_status="complete",
+            include_gtm=False,
+        )
+        self.assertTrue(
+            any("requires gtmMarket" in error for error in validate_integrated_views(missing_required))
+        )
+
+        forbidden_surface = self.sparse_packet(
+            gtm_status="not_applicable",
+            include_gtm=True,
+        )
+        self.assertTrue(
+            any("requires gtmMarket to be absent" in error for error in validate_integrated_views(forbidden_surface))
+        )
+
+    def test_v19_summary_surface_references_are_presence_exact(self) -> None:
+        absent = self.sparse_packet(include_gtm=False, include_leadership=False)
+        absent["executiveSummary"]["gtmTakeawayIds"] = ["GT1"]
+        self.assertTrue(
+            any("unresolved ID GT1" in error for error in validate_integrated_views(absent))
+        )
+
+        present = self.sparse_packet(
+            gtm_status="complete",
+            leadership_status="complete",
+            include_gtm=True,
+            include_leadership=True,
+        )
+        present["executiveSummary"]["leadershipChallengeIds"] = []
+        self.assertTrue(
+            any("leadershipChallengeIds must not be empty" in error for error in validate_integrated_views(present))
+        )
+
+    def test_v19_watch_references_may_be_empty_only_without_monitor_surfaces(self) -> None:
+        packet = self.sparse_packet(include_gtm=False, include_leadership=False)
+        del packet["businessDrivers"]
+        packet["executiveSummary"]["businessTakeawayIds"] = []
+        packet["executiveSummary"]["watchReferences"] = []
+        self.assertEqual(validate_integrated_views(packet), [])
+
+        with_monitor = self.sparse_packet(include_gtm=False, include_leadership=False)
+        with_monitor["executiveSummary"]["watchReferences"] = []
+        self.assertTrue(
+            any("watchReferences must not be empty" in error for error in validate_integrated_views(with_monitor))
+        )
+
+    def test_v19_requires_summary_and_v18_keeps_legacy_trio_rejection(self) -> None:
+        sparse = self.sparse_packet()
+        del sparse["executiveSummary"]
+        self.assertTrue(
+            any("requires executiveSummary" in error for error in validate_integrated_views(sparse))
+        )
+
+        legacy = self.packet()
+        legacy["packetVersion"] = "1.8"
+        del legacy["leadershipExecution"]
+        self.assertTrue(
+            any("all-or-none" in error for error in validate_integrated_views(legacy))
+        )
 
     def test_legacy_packet_without_new_views_remains_valid(self) -> None:
         packet = {"packetVersion": "1.4", "executiveSummary": {"setupRow": ["legacy"]}}

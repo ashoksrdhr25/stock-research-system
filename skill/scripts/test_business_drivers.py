@@ -7,6 +7,7 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -14,6 +15,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from business_drivers import (  # noqa: E402
     derive_business_drivers_sha256,
+    derive_delivery_binding_sha256,
     normalize_business_drivers,
     validate_business_drivers,
 )
@@ -249,12 +251,221 @@ class BusinessDriversTests(unittest.TestCase):
             research_date="2026-07-10",
         )
 
+    def enhance(self, model: dict | None = None) -> dict:
+        model = copy.deepcopy(self.model() if model is None else model)
+        model.pop("googleSheetUrl", None)
+        model["forecastHorizon"] = {
+            "startDate": "2026-07-10",
+            "endDate": "2028-01-10",
+            "horizonMonths": 18,
+            "coveredPeriodIds": copy.deepcopy(model["forecastPeriods"]),
+            "rationale": "The declared horizon covers the next operating and investment review window.",
+        }
+        model["disclosureInventory"] = []
+        for module in model["modules"]:
+            model["disclosureInventory"].append(
+                {
+                    "mechanismId": f"MECH-{module['lens'].upper()}",
+                    "lens": module["lens"],
+                    "label": module["label"],
+                    "materiality": (
+                        "material" if module["status"] != "not_applicable" else "not_material"
+                    ),
+                    "status": module["status"],
+                    "rationale": module["rationale"],
+                    "sourceIds": copy.deepcopy(module["sourceIds"]),
+                    "driverIds": copy.deepcopy(module["driverIds"]),
+                }
+            )
+
+        nodes: list[dict] = []
+        output_bindings: list[dict] = []
+        for series in model["forecastSeries"]:
+            for period, value in zip(model["forecastPeriods"], series["values"]):
+                coordinate = f"{series['metricId']}.{period}".replace("-", ".")
+                input_id = f"input.{coordinate}"
+                output_id = f"output.{coordinate}"
+                common = {
+                    "label": series["label"],
+                    "period": period,
+                    "unit": series["unit"],
+                    "evidenceClass": series["evidenceClass"],
+                    "sourceIds": copy.deepcopy(series["sourceIds"]),
+                }
+                nodes.append(
+                    {"nodeId": input_id, "kind": "input", "value": value, **common}
+                )
+                nodes.append(
+                    {
+                        "nodeId": output_id,
+                        "kind": "formula",
+                        "formula": f"@{{{input_id}}}",
+                        **common,
+                    }
+                )
+                output_bindings.append(
+                    {"metricId": series["metricId"], "period": period, "nodeId": output_id}
+                )
+        scenario_bindings: list[dict] = []
+        series_by_id = {row["metricId"]: row for row in model["forecastSeries"]}
+        for scenario in model["scenarios"]:
+            for output in scenario["outputs"]:
+                series = series_by_id[output["metricId"]]
+                coordinate = (
+                    f"{scenario['id']}.{output['metricId']}.{output['period']}".replace("-", ".")
+                )
+                input_id = f"scenario.input.{coordinate}"
+                output_id = f"scenario.output.{coordinate}"
+                common = {
+                    "label": f"{scenario['id']} {series['label']}",
+                    "period": output["period"],
+                    "unit": series["unit"],
+                    "evidenceClass": "scenario",
+                    "sourceIds": copy.deepcopy(series["sourceIds"]),
+                }
+                nodes.append(
+                    {"nodeId": input_id, "kind": "input", "value": output["value"], **common}
+                )
+                nodes.append(
+                    {"nodeId": output_id, "kind": "formula", "formula": f"@{{{input_id}}}", **common}
+                )
+                scenario_bindings.append(
+                    {
+                        "scenarioId": scenario["id"],
+                        "metricId": output["metricId"],
+                        "period": output["period"],
+                        "nodeId": output_id,
+                    }
+                )
+        model["workbookModel"] = {
+            "schemaVersion": "business-drivers-workbook-model-v1",
+            "nodes": nodes,
+            "outputBindings": output_bindings,
+            "scenarioOutputBindings": scenario_bindings,
+        }
+        return model
+
     def test_v2_normalizes_hashes_and_validates(self) -> None:
         first = self.normalize()
         second = self.normalize(first)
         self.assertEqual(first, second)
         self.assertEqual(first["modelSha256"], derive_business_drivers_sha256(first))
         self.assertEqual([], self.errors(copy.deepcopy(first)))
+
+    def test_v19_economic_model_has_horizon_inventory_and_executable_graph(self) -> None:
+        normalized = normalize_business_drivers(
+            self.enhance(),
+            sources=self.sources,
+            context_claims=self.claims,
+            context_bridges=self.bridges,
+            valuation_model=self.valuation,
+            decision={},
+            research_date="2026-07-10",
+            packet_version="1.9",
+        )
+        self.assertEqual(normalized["modelSha256"], normalized["economicModelSha256"])
+        self.assertEqual(
+            [],
+            validate_business_drivers(
+                normalized,
+                sources=self.sources,
+                context_claims=self.claims,
+                context_bridges=self.bridges,
+                valuation_model=self.valuation,
+                decision={},
+                research_date="2026-07-10",
+                packet_version="1.9",
+            ),
+        )
+
+    def test_v19_horizon_inventory_and_formula_mutations_fail_closed(self) -> None:
+        cases = [
+            (
+                "short horizon",
+                lambda value: value["forecastHorizon"].__setitem__("horizonMonths", 11),
+                "12 through 18",
+            ),
+            (
+                "missing mechanism lens",
+                lambda value: value["disclosureInventory"].pop(),
+                "omits operating lens",
+            ),
+            (
+                "unbound forecast coordinate",
+                lambda value: value["workbookModel"]["outputBindings"].pop(),
+                "outputBindings coverage differs",
+            ),
+            (
+                "formula drift",
+                lambda value: value["workbookModel"]["nodes"][-1].__setitem__(
+                    "formula", value["workbookModel"]["nodes"][-1]["formula"] + " + 1"
+                ),
+                "differs from scenario output",
+            ),
+        ]
+        for label, mutate, expected in cases:
+            model = self.enhance()
+            mutate(model)
+            model["modelSha256"] = derive_business_drivers_sha256(model)
+            model["economicModelSha256"] = model["modelSha256"]
+            errors = validate_business_drivers(
+                model,
+                sources=self.sources,
+                context_claims=self.claims,
+                context_bridges=self.bridges,
+                valuation_model=self.valuation,
+                decision={},
+                research_date="2026-07-10",
+                packet_version="1.9",
+            )
+            with self.subTest(label=label):
+                self.assertTrue(any(expected in error for error in errors), errors)
+
+    def test_delivery_binding_changes_delivery_hash_not_economic_hash(self) -> None:
+        model = self.enhance()
+        model["deliveryBinding"] = {
+            "economicModelSha256": "0" * 64,
+            "spreadsheetId": "sheet-one",
+            "googleSheetUrl": "https://docs.google.com/spreadsheets/d/sheet-one/edit",
+            "verifiedAt": "2026-07-10T15:00:00Z",
+            "readbackSha256": "a" * 64,
+            "sourceWorkbookSha256": "b" * 64,
+        }
+        economic_hash = derive_business_drivers_sha256(model)
+        model["deliveryBinding"]["economicModelSha256"] = economic_hash
+        model["modelSha256"] = economic_hash
+        model["economicModelSha256"] = economic_hash
+        model["deliveryBindingSha256"] = derive_delivery_binding_sha256(model)
+        first_delivery_hash = model["deliveryBindingSha256"]
+        model["deliveryBinding"].update(
+            {
+                "spreadsheetId": "sheet-two",
+                "googleSheetUrl": "https://docs.google.com/spreadsheets/d/sheet-two/edit",
+            }
+        )
+        self.assertEqual(economic_hash, derive_business_drivers_sha256(model))
+        self.assertNotEqual(first_delivery_hash, derive_delivery_binding_sha256(model))
+
+    def test_canonical_validator_delegates_to_authoritative_workbook_runtime(self) -> None:
+        model = self.enhance()
+        model["modelSha256"] = derive_business_drivers_sha256(model)
+        model["economicModelSha256"] = model["modelSha256"]
+        with patch(
+            "business_drivers.validate_and_evaluate_workbook_model",
+            return_value=(["shared workbook runtime sentinel"], {}),
+        ) as shared_runtime:
+            errors = validate_business_drivers(
+                model,
+                sources=self.sources,
+                context_claims=self.claims,
+                context_bridges=self.bridges,
+                valuation_model=self.valuation,
+                decision={},
+                research_date="2026-07-10",
+                packet_version="1.9",
+            )
+        shared_runtime.assert_called_once_with(model["workbookModel"], model)
+        self.assertIn("shared workbook runtime sentinel", errors)
 
     def test_v1_remains_compatible(self) -> None:
         legacy = {
@@ -264,6 +475,20 @@ class BusinessDriversTests(unittest.TestCase):
             "decisionIntegration": {"status": "supplemental_not_incorporated"},
         }
         self.assertEqual(legacy, self.normalize(legacy))
+
+    def test_v19_rejects_legacy_business_drivers_v1(self) -> None:
+        legacy = {
+            "modelVersion": "business-drivers-v1",
+            "modelAsOfDate": "2026-07-10",
+            "decisionAsOfDate": "2026-07-10",
+            "dataQuality": "partial",
+        }
+        self.assertTrue(
+            any(
+                "must use business-drivers-v2" in error
+                for error in validate_business_drivers(legacy, packet_version="1.9")
+            )
+        )
 
     def test_lens_evidence_and_reverse_coverage_fail_closed(self) -> None:
         model = self.normalize()

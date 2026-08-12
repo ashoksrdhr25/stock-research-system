@@ -8,12 +8,17 @@ companion_root="${package_root}/companion-skills"
 default_codex_root="${CODEX_HOME:-${HOME}/.codex}"
 destination="${default_codex_root}/skills/stock-research-system"
 replace=false
+release_candidate=false
 
 usage() {
   printf '%s\n' \
-    "Usage: ./scripts/install-skill.sh [--destination PATH] [--replace]" \
+    "Usage: ./scripts/install-skill.sh [--destination PATH] [--replace] [--release-candidate]" \
     "" \
-    "Installs the qualified stable package plus its two bundled companion skills." \
+    "This checkout is an unqualified public-v2 release candidate." \
+    "--release-candidate explicitly permits installing that candidate" \
+    "from this working tree for canary evaluation; it has no production authority." \
+    "Published stable v1.0.0 remains the default production version; install it" \
+    "from the v1.0.0 tag, whose installer does not require this opt-in flag." \
     "--destination names the stock-research-system directory; companions are" \
     "installed as siblings. The experimental V15 directory is never selectable."
 }
@@ -27,6 +32,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --replace)
       replace=true
+      shift
+      ;;
+    --release-candidate)
+      release_candidate=true
       shift
       ;;
     --help|-h)
@@ -43,32 +52,59 @@ done
 
 python3 "${script_dir}/validate-package.py"
 
-if [[ "$(basename -- "${destination}")" != "stock-research-system" ]]; then
+if [[ "${release_candidate}" != true ]]; then
+  printf '%s\n' \
+    "This checkout is the unqualified public-v2 release candidate; default installation is refused." \
+    "For production, check out tag v1.0.0 and use its installer." \
+    "For canary evaluation only, re-run with --release-candidate." >&2
+  exit 2
+fi
+
+destination="${destination%/}"
+destination_basename="$(basename -- "${destination}")"
+if [[ "${destination_basename}" != "stock-research-system" ]]; then
   printf '%s\n' "--destination must end in /stock-research-system so companion destinations cannot collide." >&2
   exit 2
 fi
 
 destination_parent="$(dirname -- "${destination}")"
-mkdir -p -- "${destination_parent}"
-
+case "${destination_parent}" in
+  "."|"/"|"")
+    printf '%s\n' "--destination must have an explicit, non-root parent directory." >&2
+    exit 2
+    ;;
+esac
 skill_names=("stock-research-system" "build-company-context" "no-ai-slop")
-source_dirs=(
-  "${source_dir}"
-  "${companion_root}/build-company-context"
-  "${companion_root}/no-ai-slop"
-)
 destinations=(
   "${destination}"
   "${destination_parent}/build-company-context"
   "${destination_parent}/no-ai-slop"
 )
 
-for index in "${!skill_names[@]}"; do
-  if [[ ! -f "${source_dirs[$index]}/SKILL.md" ]]; then
-    printf 'Bundled skill is missing: %s\n' "${source_dirs[$index]}/SKILL.md" >&2
-    exit 1
-  fi
+canonical_path() {
+  python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+resolved_package_root="$(canonical_path "${package_root}")"
+resolved_targets=()
+for target in "${destinations[@]}"; do
+  resolved_target="$(canonical_path "${target}")"
+  case "${resolved_target}" in
+    "${resolved_package_root}"|"${resolved_package_root}"/*)
+      printf 'Installation destination resolves inside repository source: %s\n' "${target}" >&2
+      exit 2
+      ;;
+  esac
+  for prior in "${resolved_targets[@]:-}"; do
+    if [[ -n "${prior}" && "${resolved_target}" == "${prior}" ]]; then
+      printf '%s\n' "Skill destinations resolve to the same path; refusing a collision." >&2
+      exit 2
+    fi
+  done
+  resolved_targets+=("${resolved_target}")
 done
+
+mkdir -p -- "${destination_parent}"
 
 existing=()
 for target in "${destinations[@]}"; do
@@ -89,6 +125,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+source_dirs=(
+  "${source_dir}"
+  "${companion_root}/build-company-context"
+  "${companion_root}/no-ai-slop"
+)
+installed_channel="public-v2 release candidate (unqualified)"
+
+for index in "${!skill_names[@]}"; do
+  if [[ ! -f "${source_dirs[$index]}/SKILL.md" ]]; then
+    printf 'Bundled skill is missing: %s\n' "${source_dirs[$index]}/SKILL.md" >&2
+    exit 1
+  fi
+done
+
 for index in "${!skill_names[@]}"; do
   mkdir -p -- "${staging}/${skill_names[$index]}"
   cp -R -- "${source_dirs[$index]}/." "${staging}/${skill_names[$index]}/"
@@ -103,6 +153,11 @@ if [[ "${replace}" == true ]]; then
         printf 'Backup destination already exists: %s\n' "${backup}" >&2
         exit 1
       fi
+    fi
+  done
+  for target in "${destinations[@]}"; do
+    if [[ -e "${target}" ]]; then
+      backup="${target}.backup-${timestamp}"
       mv -- "${target}" "${backup}"
       printf 'Previous installation moved to %s\n' "${backup}"
     fi
@@ -124,7 +179,8 @@ for index in "${!skill_names[@]}"; do
   fi
 done
 
-printf 'Installed stable stock-research-system at %s\n' "${destination}"
+printf 'Installed %s stock-research-system at %s\n' "${installed_channel}" "${destination}"
 printf 'Installed companion build-company-context at %s\n' "${destinations[1]}"
 printf 'Installed companion no-ai-slop at %s\n' "${destinations[2]}"
+printf '%s\n' "WARNING: public v2 is an unqualified release candidate for canaries/live evaluation only; promotion is not authorized."
 printf '%s\n' "Google Sheets and Sites still require available authenticated connectors; missing delivery capabilities fail closed."

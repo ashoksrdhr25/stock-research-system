@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "stock-research-capabilities-v1",
+  "publicEquityResearch": false,
+  "googleNativeCreate": false,
+  "googleProviderReadback": false,
+  "sitesBuild": false,
+  "sitesDeployVerify": false,
+  "notes": "Set a capability true only after verifying it in the current Codex environment. This operator-owned declaration does not grant access or prove an external call occurred."
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "stock-research-release-status-v1",
+  "stable": {
+    "version": "1.0.0",
+    "gitTag": "v1.0.0",
+    "installedByDefault": true,
+    "productionAuthority": true
+  },
+  "publicV2": {
+    "releaseContractVersion": "public-stock-research-v2",
+    "packetVersion": "1.9",
+    "channel": "release_candidate",
+    "qualificationStatus": "unqualified",
+    "promotionAuthorized": false,
+    "installedByDefault": false,
+    "productionAuthority": false,
+    "qualificationRequirements": [
+      "rubric_canaries_pass",
+      "live_end_to_end_runs_pass"
+    ]
+  },
+  "experimentalV15": {
+    "channel": "experimental",
+    "qualificationStatus": "unqualified",
+    "promotionAuthorized": false,
+    "installedByDefault": false,
+    "productionAuthority": false,
+    "base": "pre-public-v2-stable"
+  }
+}

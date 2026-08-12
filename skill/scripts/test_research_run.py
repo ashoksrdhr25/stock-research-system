@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -29,15 +30,18 @@ from research_run import (  # noqa: E402
     WORKBOOK_CHECK_TOLERANCE,
     expected_sheet_formula_cells,
     expected_sheet_sentinels,
+    expected_analysis_coverage_cells,
+    validate_driver_sheet_readback,
     validate_decision,
     validate_manifest,
     validate_market_anchors,
+    validate_site_snapshot,
     validate_valuation_eligibility_binding,
     validate_workbook_audit,
     workbook_required_formula_contract,
 )
 from scenario_policy import build_scenario_policy  # noqa: E402
-from business_drivers import normalize_business_drivers  # noqa: E402
+from business_drivers import derive_delivery_binding_sha256, normalize_business_drivers  # noqa: E402
 from decision_policy import (  # noqa: E402
     derive_actionable_entry_policy,
     derive_valuation_entry_policy,
@@ -139,6 +143,455 @@ def workbook_audit_fixture(
 
 class ResearchRunValidationTests(unittest.TestCase):
     maxDiff = None
+
+    @staticmethod
+    def coverage_fixture() -> dict[str, object]:
+        return {
+            family: {
+                "status": "insufficient_disclosure",
+                "materiality": "material",
+                "rationale": f"Checked {family} evidence.",
+                "sourceIds": ["SRC-001"],
+                "knownOmissions": [f"Missing {family} detail."],
+                "readerImplication": f"Treat {family} as an explicit gap.",
+            }
+            for family in (
+                "financials",
+                "earnings_catalysts",
+                "balance_sheet",
+                "market_landscape",
+                "competition",
+                "game_theory",
+                "social_customer_evidence",
+                "business_drivers",
+                "gtm",
+                "leadership",
+            )
+        }
+
+    def test_analysis_coverage_binds_workbook_audit_and_native_sheet(self) -> None:
+        canonical = {
+            "sources": [{"id": "SRC-001"}],
+            "analysisCoverage": self.coverage_fixture(),
+        }
+        expected = expected_analysis_coverage_cells(canonical)
+        audit = {"analysisCoverageCells": expected, "checks": []}
+        manifest = {
+            "ticker": "AMD",
+            "runId": "AMD-coverage",
+            "sheet": {
+                "ticker": "AMD",
+                "runId": "AMD-coverage",
+                "nativeGoogleSheet": True,
+                "url": "https://docs.google.com/spreadsheets/d/coverage-sheet",
+                "spreadsheetId": "coverage-sheet",
+                "verifiedAt": "2026-08-12T01:00:00Z",
+                "tabs": REQUIRED_TABS,
+                "canonicalResearchSha256": "a" * 64,
+                "sourceCount": 1,
+                "sentinels": None,
+                "analysisCoverageCells": expected,
+                "formulaErrors": [],
+                "checks": [],
+                "formulaCells": [],
+            },
+        }
+        errors: list[str] = []
+        # This focused binding test omits finance sentinels and formulas; those
+        # errors are expected, while coverage itself must reconcile.
+        from research_run import validate_sheet_v3
+        validate_sheet_v3(
+            manifest=manifest,
+            artifacts={"canonicalPacket": {"sha256": "a" * 64}},
+            canonical=canonical,
+            audit=audit,
+            errors=errors,
+        )
+        self.assertFalse(any("analysisCoverageCells" in error for error in errors), errors)
+        manifest["sheet"]["analysisCoverageCells"] = dict(expected)
+        first_cell = next(iter(expected))
+        manifest["sheet"]["analysisCoverageCells"][first_cell] = "tampered"
+        errors = []
+        validate_sheet_v3(
+            manifest=manifest,
+            artifacts={"canonicalPacket": {"sha256": "a" * 64}},
+            canonical=canonical,
+            audit=audit,
+            errors=errors,
+        )
+        self.assertTrue(any("analysisCoverageCells" in error for error in errors), errors)
+
+    def test_analysis_coverage_binds_sites_snapshot(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="coverage-site-test-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        canonical = {"analysisCoverage": self.coverage_fixture()}
+        snapshot = {
+            "analysisCoverage": copy.deepcopy(canonical["analysisCoverage"]),
+            "links": {"googleSheet": "https://docs.google.com/spreadsheets/d/coverage-sheet"},
+            "audit": {
+                "runId": "AMD-coverage",
+                "canonicalResearchSha256": "a" * 64,
+                "generatedAt": "2026-08-12T01:01:00Z",
+                "sheet": {
+                    "spreadsheetId": "coverage-sheet",
+                    "url": "https://docs.google.com/spreadsheets/d/coverage-sheet",
+                    "verifiedAt": "2026-08-12T01:00:00Z",
+                },
+            },
+        }
+        path = root / "AMD.site-snapshot.json"
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        manifest = {
+            "runId": "AMD-coverage",
+            "publication": {"mode": "valued"},
+            "sheet": {
+                "spreadsheetId": "coverage-sheet",
+                "url": "https://docs.google.com/spreadsheets/d/coverage-sheet",
+                "verifiedAt": "2026-08-12T01:00:00Z",
+            },
+        }
+        artifacts = {"canonicalPacket": {"sha256": "a" * 64}}
+        errors: list[str] = []
+        validate_site_snapshot(
+            manifest=manifest,
+            artifacts=artifacts,
+            path=path,
+            errors=errors,
+            canonical=canonical,
+        )
+        self.assertEqual([], errors)
+        snapshot["analysisCoverage"]["financials"]["status"] = "complete"
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        errors = []
+        validate_site_snapshot(
+            manifest=manifest,
+            artifacts=artifacts,
+            path=path,
+            errors=errors,
+            canonical=canonical,
+        )
+        self.assertTrue(any("analysisCoverage" in error for error in errors), errors)
+
+    def test_packet_1_9_sparse_site_views_bind_each_surface_independently(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="sparse-site-binding-test-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        canonical = {
+            "packetVersion": "1.9",
+            "analysisCoverage": self.coverage_fixture(),
+            "executiveSummary": {"headline": "Canonical summary"},
+            "gtmMarket": {"headline": "Canonical GTM"},
+            # Leadership is intentionally absent under an insufficient-
+            # disclosure coverage disposition.
+        }
+        snapshot = {
+            "analysisCoverage": copy.deepcopy(canonical["analysisCoverage"]),
+            "executiveSummary": copy.deepcopy(canonical["executiveSummary"]),
+            "gtmMarket": copy.deepcopy(canonical["gtmMarket"]),
+            "links": {
+                "googleSheet": "https://docs.google.com/spreadsheets/d/coverage-sheet"
+            },
+            "audit": {
+                "runId": "AMD-sparse",
+                "canonicalResearchSha256": "a" * 64,
+                "generatedAt": "2026-08-12T01:01:00Z",
+                "sheet": {
+                    "spreadsheetId": "coverage-sheet",
+                    "url": "https://docs.google.com/spreadsheets/d/coverage-sheet",
+                    "verifiedAt": "2026-08-12T01:00:00Z",
+                },
+            },
+        }
+        path = root / "AMD.site-snapshot.json"
+        manifest = {
+            "runId": "AMD-sparse",
+            "publication": {"mode": "valued"},
+            "sheet": {
+                "spreadsheetId": "coverage-sheet",
+                "url": "https://docs.google.com/spreadsheets/d/coverage-sheet",
+                "verifiedAt": "2026-08-12T01:00:00Z",
+            },
+        }
+        artifacts = {"canonicalPacket": {"sha256": "a" * 64}}
+
+        def validate(value: dict[str, object]) -> list[str]:
+            path.write_text(json.dumps(value), encoding="utf-8")
+            issues: list[str] = []
+            validate_site_snapshot(
+                manifest=manifest,
+                artifacts=artifacts,
+                path=path,
+                errors=issues,
+                canonical=canonical,
+            )
+            return issues
+
+        self.assertEqual([], validate(snapshot))
+
+        summary_drift = copy.deepcopy(snapshot)
+        summary_drift["executiveSummary"]["headline"] = "Altered summary"
+        self.assertTrue(
+            any("executiveSummary differs" in error for error in validate(summary_drift))
+        )
+
+        gtm_drift = copy.deepcopy(snapshot)
+        gtm_drift["gtmMarket"]["headline"] = "Altered GTM"
+        self.assertTrue(any("gtmMarket differs" in error for error in validate(gtm_drift)))
+
+        extra_leadership = copy.deepcopy(snapshot)
+        extra_leadership["leadershipExecution"] = {"headline": "Invented leadership"}
+        self.assertTrue(
+            any(
+                "leadershipExecution presence differs" in error
+                for error in validate(extra_leadership)
+            )
+        )
+
+    @mock.patch("research_run.recompute_driver_workbook_audit")
+    def test_packet_1_9_driver_readback_binds_core_and_site_without_self_hashing(
+        self,
+        recompute_audit: mock.Mock,
+    ) -> None:
+        root = Path(tempfile.mkdtemp(prefix="driver-v19-run-test-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        manifest_path = root / "run.json"
+        manifest_path.write_text("{}\n", encoding="utf-8")
+        economic_hash = "a" * 64
+        provider_response_hash = "b" * 64
+        driver_workbook_path = root / "AMD.driver-model.xlsx"
+        driver_workbook_path.write_bytes(b"synthetic exported Driver XLSX bytes")
+        workbook_hash = hashlib.sha256(driver_workbook_path.read_bytes()).hexdigest()
+        captured_at = "2026-08-12T01:00:00Z"
+        sheet_url = "https://docs.google.com/spreadsheets/d/DRIVER_SHEET/edit"
+        delivery_binding = {
+            "economicModelSha256": economic_hash,
+            "spreadsheetId": "DRIVER_SHEET",
+            "googleSheetUrl": sheet_url,
+            "verifiedAt": captured_at,
+            "readbackSha256": provider_response_hash,
+            "sourceWorkbookSha256": workbook_hash,
+        }
+        drivers = {
+            "modelVersion": "business-drivers-v2",
+            "modelSha256": economic_hash,
+            "economicModelSha256": economic_hash,
+            "deliveryBinding": delivery_binding,
+        }
+        drivers["deliveryBindingSha256"] = derive_delivery_binding_sha256(drivers)
+        contract_cells = []
+        for coordinate in (
+            "Cover!B5",
+            "Cover!B6",
+            "Cover!B7",
+            "Cover!B8",
+            "Cover!B16",
+            "Checks!C5",
+            "Checks!C6",
+            "Checks!C7",
+            "Checks!C8",
+            "Checks!C9",
+            "Driver Inputs!E5",
+            "Operating Scenarios!E5",
+        ):
+            sheet, address = coordinate.split("!")
+            formula = "=1" if sheet in {"Checks", "Operating Scenarios"} else None
+            semantic_key = (
+                "scenario_output:base:revenue:FY1"
+                if sheet == "Operating Scenarios"
+                else "workbook_node:revenue_input"
+                if sheet == "Driver Inputs"
+                else f"binding:{coordinate}"
+            )
+            contract_cells.append(
+                {
+                    "sheet": sheet,
+                    "address": address,
+                    "semanticKey": semantic_key,
+                    "formulaPolicy": "exact" if formula else "absent",
+                    "expectedFormula": formula,
+                    "expectedValue": "OK" if sheet == "Checks" else 1,
+                }
+            )
+        provider_contract = {
+            "schemaVersion": "business-drivers-provider-readback-contract-v1",
+            "artifactKind": "driver_sheet",
+            "ticker": "AMD",
+            "runId": "AMD-v19",
+            "driverWorkbookSha256": workbook_hash,
+            "sourceWorkbookSha256": workbook_hash,
+            "modelSha256": economic_hash,
+            "tabs": [
+                "Cover",
+                "Modules",
+                "Driver Inputs",
+                "KPI Schedule",
+                "Forecast Model",
+                "Operating Scenarios",
+                "Monitoring",
+                "Sources & Audit",
+                "Checks",
+            ],
+            "cells": contract_cells,
+        }
+        provider_contract_hash = hashlib.sha256(
+            json.dumps(
+                provider_contract,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        driver_audit = {
+            "schemaVersion": "business-drivers-workbook-audit-v2",
+            "ticker": "AMD",
+            "runId": "AMD-v19",
+            "workbookFileName": driver_workbook_path.name,
+            "workbookSha256": workbook_hash,
+            "sourceWorkbookSha256": workbook_hash,
+            "sourceWorkbookSha256Meaning": "exported_9_tab_driver_xlsx_byte_sha256",
+            "modelVersion": "business-drivers-v2",
+            "modelSha256": economic_hash,
+            "economicModelSha256": economic_hash,
+            "tabs": provider_contract["tabs"],
+            "formulaCount": 6,
+            "pass": True,
+            "localOnly": True,
+            "nativeGoogleSheetCreated": False,
+            "providerReadbackVerified": False,
+            "providerReadbackContract": provider_contract,
+            "providerReadbackContractSha256": provider_contract_hash,
+            "failures": [],
+        }
+        driver_audit_path = root / "AMD.driver-model.audit.json"
+        driver_audit_path.write_text(json.dumps(driver_audit, sort_keys=True), encoding="utf-8")
+        recompute_audit.return_value = copy.deepcopy(driver_audit)
+        driver_audit_hash = hashlib.sha256(driver_audit_path.read_bytes()).hexdigest()
+        readback = {
+            "schemaVersion": "driver-sheet-readback-v2",
+            "provider": "google_sheets",
+            "ticker": "AMD",
+            "runId": "AMD-v19",
+            "nativeGoogleSheet": True,
+            "spreadsheetId": "DRIVER_SHEET",
+            "spreadsheetUrl": sheet_url,
+            "capturedAt": captured_at,
+            "modelSha256": economic_hash,
+            "economicModelSha256": economic_hash,
+            "deliveryBindingSha256": drivers["deliveryBindingSha256"],
+            "responseSha256": provider_response_hash,
+            "readbackSha256": provider_response_hash,
+            "sourceWorkbookSha256": workbook_hash,
+            "sourceWorkbookSha256Meaning": "exported_9_tab_driver_xlsx_byte_sha256",
+            "driverWorkbookSha256": workbook_hash,
+            "driverWorkbookAuditSha256": driver_audit_hash,
+            "providerReadbackContractSha256": provider_contract_hash,
+            "tabOrder": provider_contract["tabs"],
+            "checkedCells": [f"{row['sheet']}!{row['address']}" for row in contract_cells],
+            "requestSha256": "e" * 64,
+            "trustBoundary": "external_capture_structural_integrity_only",
+            "providerAuthenticityProvenByThisTool": False,
+            "authorizesResearchRunTransitionByItself": False,
+        }
+        readback_path = root / "AMD.driver-sheet-readback.json"
+        readback_path.write_text(json.dumps(readback, sort_keys=True), encoding="utf-8")
+        artifacts = {
+            "driverWorkbook": artifact_ref(driver_workbook_path, "AMD"),
+            "driverWorkbookAudit": artifact_ref(
+                driver_audit_path,
+                "AMD",
+                schemaVersion="business-drivers-workbook-audit-v2",
+                providerReadbackContractSha256=provider_contract_hash,
+            ),
+            "driverSheetReadback": artifact_ref(readback_path, "AMD"),
+        }
+        manifest = {"ticker": "AMD", "runId": "AMD-v19"}
+
+        errors: list[str] = []
+        validate_driver_sheet_readback(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            artifacts=artifacts,
+            canonical_drivers=drivers,
+            packet_version="1.9",
+            site_snapshot=None,
+            sites={},
+            require_site_binding=False,
+            errors=errors,
+        )
+        self.assertEqual([], errors)
+
+        site_snapshot = {
+            "links": {"driverModel": sheet_url},
+            "audit": {
+                "generatedAt": "2026-08-12T01:01:00Z",
+                "driverSheet": {
+                    "spreadsheetId": "DRIVER_SHEET",
+                    "url": sheet_url,
+                    "verifiedAt": captured_at,
+                    "modelSha256": economic_hash,
+                    "economicModelSha256": economic_hash,
+                    "deliveryBindingSha256": drivers["deliveryBindingSha256"],
+                    "readbackSha256": provider_response_hash,
+                    "sourceWorkbookSha256": workbook_hash,
+                },
+            },
+        }
+        sites = {
+            "driversSpreadsheetId": "DRIVER_SHEET",
+            "driversSheetUrl": sheet_url,
+            "driversSheetVerifiedAt": captured_at,
+            "driversEconomicModelSha256": economic_hash,
+            "driversDeliveryBindingSha256": drivers["deliveryBindingSha256"],
+            "driversReadbackSha256": provider_response_hash,
+            "driversSourceWorkbookSha256": workbook_hash,
+        }
+        errors = []
+        validate_driver_sheet_readback(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            artifacts=artifacts,
+            canonical_drivers=drivers,
+            packet_version="1.9",
+            site_snapshot=site_snapshot,
+            sites=sites,
+            require_site_binding=True,
+            errors=errors,
+        )
+        self.assertEqual([], errors)
+
+        forged_recalculation = copy.deepcopy(driver_audit)
+        forged_recalculation["formulaCount"] += 1
+        recompute_audit.return_value = forged_recalculation
+        errors = []
+        validate_driver_sheet_readback(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            artifacts=artifacts,
+            canonical_drivers=drivers,
+            packet_version="1.9",
+            site_snapshot=None,
+            sites={},
+            require_site_binding=False,
+            errors=errors,
+        )
+        self.assertTrue(any("direct deterministic re-audit" in error for error in errors), errors)
+        recompute_audit.return_value = copy.deepcopy(driver_audit)
+
+        readback["readbackSha256"] = "d" * 64
+        readback_path.write_text(json.dumps(readback, sort_keys=True), encoding="utf-8")
+        artifacts["driverSheetReadback"] = artifact_ref(readback_path, "AMD")
+        errors = []
+        validate_driver_sheet_readback(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            artifacts=artifacts,
+            canonical_drivers=drivers,
+            packet_version="1.9",
+            site_snapshot=None,
+            sites={},
+            require_site_binding=False,
+            errors=errors,
+        )
+        self.assertTrue(any("wrapper hash differs" in error for error in errors), errors)
 
     def fixture(self) -> tuple[Path, dict[str, object]]:
         root = Path(tempfile.mkdtemp(prefix="research-run-test-"))
@@ -921,6 +1374,116 @@ class ResearchRunValidationTests(unittest.TestCase):
     def test_valid_complete_fixture(self) -> None:
         path, manifest = self.fixture()
         self.assertEqual([], self.errors(path, manifest))
+
+    def test_public_v2_run_contract_rejects_sparse_legacy_packet(self) -> None:
+        path, manifest = self.fixture()
+        manifest["releaseContractVersion"] = "public-stock-research-v2"
+        errors = self.errors(path, manifest)
+        self.assertTrue(
+            any("require canonical packetVersion 1.9" in error for error in errors),
+            errors,
+        )
+
+    def test_packet_1_9_site_driver_presence_follows_canonical_packet(self) -> None:
+        def upgrade(
+            manifest: dict[str, object],
+            path: Path,
+            *,
+            canonical_driver: bool,
+            site_driver: bool,
+        ) -> None:
+            canonical_ref = manifest["artifacts"]["canonicalPacket"]
+            canonical_path = path.parent / canonical_ref["path"]
+            packet = json.loads(canonical_path.read_text(encoding="utf-8"))
+            packet["packetVersion"] = "1.9"
+            packet["analysisCoverage"] = self.coverage_fixture()
+            packet["executiveSummary"] = {"headline": "Canonical summary"}
+            if canonical_driver:
+                packet["businessDrivers"] = {
+                    "modelVersion": "business-drivers-v2",
+                    "modelSha256": "a" * 64,
+                    "decisionIntegration": {
+                        "status": "supplemental_not_incorporated"
+                    },
+                }
+            canonical_hash = write_bytes(canonical_path, canonical_json_bytes(packet))
+            canonical_ref["sha256"] = canonical_hash
+            canonical_ref["packetVersion"] = "1.9"
+
+            workbook_audit_ref = manifest["artifacts"]["workbookAudit"]
+            workbook_audit_path = path.parent / workbook_audit_ref["path"]
+            workbook_audit = json.loads(
+                workbook_audit_path.read_text(encoding="utf-8")
+            )
+            workbook_audit["canonicalResearchSha256"] = canonical_hash
+            write(workbook_audit_path, json.dumps(workbook_audit, sort_keys=True))
+            workbook_audit_ref["sha256"] = hashlib.sha256(
+                workbook_audit_path.read_bytes()
+            ).hexdigest()
+            manifest["sheet"]["canonicalResearchSha256"] = canonical_hash
+
+            snapshot_ref = manifest["artifacts"]["siteSnapshot"]
+            snapshot_path = path.parent / snapshot_ref["path"]
+            snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            snapshot["analysisCoverage"] = copy.deepcopy(packet["analysisCoverage"])
+            snapshot["executiveSummary"] = copy.deepcopy(packet["executiveSummary"])
+            snapshot["audit"]["canonicalResearchSha256"] = canonical_hash
+            if site_driver:
+                snapshot["businessDrivers"] = {
+                    "modelVersion": "business-drivers-v2",
+                    "modelSha256": "b" * 64,
+                }
+            self.rewrite_site_snapshot(manifest, path, snapshot)
+
+            sites = manifest["sites"]
+            sites.pop("contextDefault", None)
+            sites.update(
+                {
+                    "summaryDefault": True,
+                    "summaryView": True,
+                    "contextView": True,
+                    "gtmView": True,
+                    "leadershipView": True,
+                    "summaryRoute": "/research/AMD",
+                    "contextRoute": "/research/AMD?view=context",
+                    "gtmRoute": "/research/AMD?view=gtm",
+                    "leadershipRoute": "/research/AMD?view=leadership",
+                }
+            )
+            if site_driver:
+                sites.update(
+                    {
+                        "driversRoute": "/research/AMD?view=drivers",
+                        "driversView": True,
+                        "driversModelVersion": "business-drivers-v2",
+                        "driversModelSha256": "b" * 64,
+                        "driversDecisionIntegration":
+                            "supplemental_not_incorporated",
+                    }
+                )
+
+        for canonical_driver, site_driver in ((True, False), (False, True)):
+            with self.subTest(
+                canonical_driver=canonical_driver, site_driver=site_driver
+            ):
+                path, manifest = self.fixture()
+                upgrade(
+                    manifest,
+                    path,
+                    canonical_driver=canonical_driver,
+                    site_driver=site_driver,
+                )
+                with mock.patch(
+                    "research_run.validate_canonical_packet", return_value=[]
+                ):
+                    errors = self.errors(path, manifest)
+                self.assertTrue(
+                    any(
+                        "Sites Business Drivers presence differs" in error
+                        for error in errors
+                    ),
+                    errors,
+                )
 
     def test_site_snapshot_is_not_required_until_site_validated(self) -> None:
         path, manifest = self.fixture()
@@ -1980,6 +2543,7 @@ class ResearchRunValidationTests(unittest.TestCase):
         self.assertEqual(0, created.returncode, created.stderr)
         created_manifest = json.loads(manifest.read_text(encoding="utf-8"))
         self.assertEqual("initial", created_manifest["releaseKind"])
+        self.assertEqual("public-stock-research-v2", created_manifest["releaseContractVersion"])
         self.assertIsNone(created_manifest["lineage"])
         patch = root / "patch.json"
         patch.write_text(json.dumps({"dataQuality": "complete"}), encoding="utf-8")

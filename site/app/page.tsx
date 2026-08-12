@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { reportRegistry } from "../data/reports";
 import type { StockResearchSnapshot } from "../lib/report-types";
+import { DistributionResources } from "../components/distribution-resources";
+import { ResearchReport } from "../components/research-report";
 
 export const metadata: Metadata = {
   title: "Research Library | Stock Research Brief",
@@ -76,6 +78,11 @@ export default function Home() {
   const legacyReports = reports.filter((report) => report.publication.mode === "legacy");
   const latest = currentReports[0];
   const isEmpty = reports.length === 0;
+  const distributionReport = reports.length === 1 && reports[0].sitePresentation?.profile === "single_ticker_distribution"
+    ? reports[0]
+    : null;
+
+  if (distributionReport) return <><DistributionResources report={distributionReport} /><ResearchReport report={distributionReport} view={distributionReport.executiveSummary ? "summary" : distributionReport.contextMemo ? "context" : "investment"} /></>;
 
   return (
     <div className="library-site">

@@ -8,12 +8,24 @@ Packet version `1.5+` adds three synchronized reader views:
 - `leadershipExecution` — whether the current team has demonstrated the capabilities required by the operating plan.
 - `executiveSummary` — a low-load index into the canonical decision and the strongest cross-view evidence. It is not a second memo or a second recommendation.
 
-Older completed packets remain valid. The extension is all-or-none: if one V1 view is present, all three must be present. New full releases use packet version `1.5+` and include the trio.
+Older completed packets remain valid. Packet V1.5 through V1.8 keeps the
+historical all-or-none rule: if one V1 view is present, all three must be
+present. Packet V1.9 changes only the completeness boundary:
+`executiveSummary` is always required, while rich `gtmMarket` and
+`leadershipExecution` objects are required independently when their
+`analysisCoverage` status is `complete` or `partial_with_explicit_gaps`, may be
+present or absent for `insufficient_disclosure`, and must be absent for
+`not_applicable`. The private Site still exposes the GTM and Leadership routes
+in every V1.9 release; when a rich object is absent, the route renders the
+canonical coverage-gap disposition rather than fabricated analysis.
 
 ## Shared rules
 
 1. Use one research date across all three views.
-2. Resolve every `sourceIds`, Context claim, Business Driver, Context bridge, GTM takeaway, leadership challenge, and monitoring reference.
+2. Resolve every referenced `sourceIds`, Context claim, Business Driver,
+   Context bridge, GTM takeaway, leadership challenge, and monitoring
+   reference. In V1.9 the corresponding summary ID list is empty when a rich
+   GTM or Leadership object is absent.
 3. Mark missing issuer disclosure as missing. Do not convert inferred buyer titles, segment economics, CAC, conversion, win rates, retention, or market size into reported facts.
 4. Each material takeaway must say what it changes in the investment case and what would confirm or weaken it.
 5. Keep numerical recommendation fields in `decision` only. Renderers resolve them by path.
@@ -111,9 +123,11 @@ The structured summary contains only:
 - the seven allowed `/decision/...` field paths;
 - selected Context claim IDs;
 - selected Business Driver takeaway IDs;
-- selected GTM takeaway IDs;
-- selected leadership challenge IDs;
-- watch references into Business Driver, GTM, and leadership monitoring.
+- selected GTM takeaway IDs, empty when `gtmMarket` is absent;
+- selected leadership challenge IDs, empty when `leadershipExecution` is
+  absent;
+- watch references into monitoring surfaces that exist. The list may be empty
+  only when no Business Driver, GTM, or Leadership monitor exists.
 
 Select no more than two IDs from each evidence dimension and no more than three
 watch references. The seven controlled decision paths remain complete; the
@@ -138,5 +152,8 @@ Keep the page to one screenful where practical. Prefer a few connected claims ov
 - no duplicate decision values in `executiveSummary`;
 - every leadership challenge has exactly one assessment and one monitoring link;
 - sentiment methodology and limitations are nonblank;
-- the private Sites payload renders all three views from the same canonical packet and decision;
+- V1.5 through V1.8 render the all-or-none trio from the same canonical packet
+  and decision;
+- V1.9 exact-binds Executive Summary and each present GTM or Leadership object,
+  preserves absence, and renders matching coverage-gap routes;
 - the editorial pass removes generic transitions, repeated conclusions, and unsupported precision without weakening caveats.

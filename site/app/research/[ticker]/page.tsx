@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { ResearchReport } from "../../../components/research-report";
+import { DistributionResources } from "../../../components/distribution-resources";
 import { reportRegistry } from "../../../data/reports";
 
 type PageProps = {
@@ -24,9 +25,9 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
     ? "investment"
     : requestedView === "drivers" && report.businessDrivers
       ? "drivers"
-      : requestedView === "gtm" && report.gtmMarket
+      : requestedView === "gtm" && (report.gtmMarket || report.analysisCoverage?.gtm)
         ? "gtm"
-        : requestedView === "leadership" && report.leadershipExecution
+        : requestedView === "leadership" && (report.leadershipExecution || report.analysisCoverage?.leadership)
           ? "leadership"
           : requestedView === "context" && report.contextMemo
             ? "context"
@@ -55,18 +56,18 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
         : view === "leadership"
           ? `${ticker} Leadership & Execution | Stock Research Brief`
           : report.publication.mode === "research_only"
-            ? `${ticker} Research Conclusion | Stock Research Brief`
+            ? `${ticker} Evidence & Risk Dossier | Stock Research Brief`
             : `${ticker} Investment Research | Stock Research Brief`;
   const description = view === "summary"
     ? `${rating}. One-page synthesis of the source-backed Context, operating drivers, GTM, leadership, and ${report.publication.mode === "research_only" ? "valuation-eligibility conclusion" : "Investment Memo"}.`
     : view === "context" && report.contextMemo
-    ? `${report.contextMemo.framing.oneSentenceArc} Operating context only; ${report.publication.mode === "research_only" ? "the Research Conclusion explains why valuation is unavailable" : "valuation and timing remain in the Investment Memo"}.`
+    ? `${report.contextMemo.framing.oneSentenceArc} Operating context only; ${report.publication.mode === "research_only" ? "the Investment Memo preserves the non-valuation evidence and explains why valuation is unavailable" : "valuation and timing remain in the Investment Memo"}.`
     : view === "drivers" && report.businessDrivers
       ? `${report.businessDrivers.summary} Integration status: ${report.businessDrivers.decisionIntegration.status.replaceAll("_", " ")}.`
-      : view === "gtm" && report.gtmMarket
-        ? report.gtmMarket.summary
-        : view === "leadership" && report.leadershipExecution
-          ? report.leadershipExecution.summary
+      : view === "gtm"
+        ? report.gtmMarket?.summary || report.analysisCoverage?.gtm?.readerImplication || rating
+        : view === "leadership"
+          ? report.leadershipExecution?.summary || report.analysisCoverage?.leadership?.readerImplication || rating
       : `${rating}. ${report.publication.mode === "research_only" ? report.decision.valuationStatusExplanation : report.decision.thesis}`;
   return {
     title,
@@ -86,9 +87,9 @@ export default async function ResearchPage({ params, searchParams }: PageProps) 
     ? "investment"
     : requestedView === "drivers" && report.businessDrivers
       ? "drivers"
-      : requestedView === "gtm" && report.gtmMarket
+      : requestedView === "gtm" && (report.gtmMarket || report.analysisCoverage?.gtm)
         ? "gtm"
-        : requestedView === "leadership" && report.leadershipExecution
+        : requestedView === "leadership" && (report.leadershipExecution || report.analysisCoverage?.leadership)
           ? "leadership"
           : requestedView === "context" && report.contextMemo
             ? "context"
@@ -97,5 +98,5 @@ export default async function ResearchPage({ params, searchParams }: PageProps) 
               : report.contextMemo
                 ? "context"
                 : "investment";
-  return <ResearchReport report={report} view={view} />;
+  return <><DistributionResources report={report} /><ResearchReport report={report} view={view} /></>;
 }

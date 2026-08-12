@@ -22,6 +22,47 @@ export type TwoXVerdict = "credible" | "bull_case_only" | "not_credible";
 export type InvestmentDecisionStatus = "not_issued";
 export type PriceRange = [number, number];
 
+export type AnalysisCoverageStatus =
+  | "complete"
+  | "partial_with_explicit_gaps"
+  | "insufficient_disclosure"
+  | "not_applicable";
+export type AnalysisCoverageMateriality = "material" | "supporting" | "not_material";
+export type AnalysisCoverageKey =
+  | "financials"
+  | "earnings_catalysts"
+  | "balance_sheet"
+  | "market_landscape"
+  | "competition"
+  | "game_theory"
+  | "social_customer_evidence"
+  | "business_drivers"
+  | "gtm"
+  | "leadership";
+export type SparseResearchViewKey = Extract<AnalysisCoverageKey, "gtm" | "leadership">;
+export type AnalysisCoverageItem = {
+  status: AnalysisCoverageStatus;
+  materiality: AnalysisCoverageMateriality;
+  rationale: string;
+  sourceIds: string[];
+  knownOmissions: string[];
+  readerImplication: string;
+};
+export type AnalysisCoverage = Record<AnalysisCoverageKey, AnalysisCoverageItem>;
+
+export type SitePresentation = {
+  profile: "library" | "single_ticker_distribution";
+  title?: string;
+  subtitle?: string;
+  downloads?: Array<{
+    id: string;
+    label: string;
+    url: string;
+    kind: "audit_workbook" | "driver_workbook" | "management_brief" | "other";
+    sha256: string;
+  }>;
+};
+
 export type ListedInstrument = {
   instrumentId: string;
   ticker: string;
@@ -860,6 +901,16 @@ export type BusinessDriverLens =
 export type BusinessDriversModelV2 = {
   modelVersion: "business-drivers-v2";
   modelSha256: string;
+  economicModelSha256?: string;
+  deliveryBindingSha256?: string;
+  deliveryBinding?: {
+    economicModelSha256: string;
+    spreadsheetId: string;
+    googleSheetUrl: string;
+    verifiedAt: string;
+    readbackSha256: string;
+    sourceWorkbookSha256?: string;
+  };
   googleSheetUrl?: string;
   modelAsOfDate: string;
   decisionAsOfDate: string;
@@ -1266,6 +1317,8 @@ export type StockResearchSnapshot = {
     valuationPolicyStatus: ValuationPolicyStatus;
     strongBuyAuthorized: false;
   };
+  analysisCoverage?: AnalysisCoverage;
+  sitePresentation?: SitePresentation;
   listedInstrument?: ListedInstrument;
   identity: {
     ticker: string;
@@ -1602,6 +1655,9 @@ export type StockResearchSnapshot = {
       url: string;
       verifiedAt: string;
       modelSha256: string;
+      economicModelSha256?: string;
+      deliveryBindingSha256?: string;
+      readbackSha256?: string;
       sourceWorkbookSha256?: string;
     };
   };

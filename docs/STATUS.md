@@ -1,42 +1,58 @@
 # Status and support matrix
 
+Published tag `v1.0.0` remains the installed stable production default. Public
+v2 is an **unqualified release candidate** using canonical packet 1.9 and the
+analysis-coverage ledger. It has no production authority and cannot be
+promoted until rubric canaries and live end-to-end runs pass. Experimental V15
+is a separate quarantined pre-public-v2 candidate based on older stable
+semantics; it has not inherited or been qualified against packet 1.9
+completeness, local orchestration, or the workbook-model DAG. The
+machine-readable source of truth is
+[`config/release-status.json`](../config/release-status.json); the candidate
+skill also carries a self-contained read-only `skill/RELEASE_STATUS.json` so
+its status boundary survives installation outside this workspace.
+
 ## Release channels
 
 | Channel | Location | Installed by default | Production authority | Compatibility promise |
 |---|---|---:|---:|---|
-| Stable | `skill/` | Yes | Yes, within its qualified scope | Changes require versioned contracts, tests, and migration review |
-| Bundled companions | `companion-skills/` | Yes, as siblings | Support the stable workflow | Runtime subsets are validated; third-party notices apply |
+| Stable v1.0.0 | Git tag `v1.0.0` | Yes, from that tag | Yes, within its qualified scope | Immutable published tag |
+| Public-v2 release candidate | `skill/` on this branch | No; requires `--release-candidate` | No | Unqualified until rubric canaries and live runs pass |
+| Bundled companions | `companion-skills/` | Follow the selected channel | Support only that selected workflow | Runtime subsets are validated; third-party notices apply |
 | Experimental | `experimental/stock-research-system-v15/` | No | No | May change or be removed; must not replace stable |
-| Site template | `site/` | No skill installation needed | Reader/publisher only after release gates | Empty registry and uninitialized hosting state are the public baseline |
+| Site template | `site/` | No skill installation needed | Candidate reader/publisher only; no independent production authority | Empty registry and uninitialized hosting state are the public baseline |
 
-`scripts/install-skill.sh` installs `skill/` plus the bundled
-`build-company-context` and `no-ai-slop` companions and refuses the experimental
-tree. With `--destination PATH`, companions are installed beside the named
+On this branch, `scripts/install-skill.sh` refuses without
+`--release-candidate`; with explicit opt-in it installs `skill/` plus the
+bundled `build-company-context` and `no-ai-slop` companions. Stable v1.0.0 is
+installed from its tag. Neither installer path selects the experimental tree.
+With `--destination PATH`, companions are installed beside the named
 stock-research-system directory. `--replace` backs up any existing destination
 before replacement. `scripts/validate-package.py` checks the public package
-boundary.
+boundary but passing that mechanics gate does not qualify the candidate.
 
 Public-equity analysis, Google Drive/Sheets, and Sites are external Codex
 capabilities or authenticated connectors, not bundled skills.
 
 ## Capability matrix
 
-| Capability | Stable | Experimental | Notes |
-|---|---:|---:|---|
-| Exact listed-instrument identity | Yes | Inherited | Exchange, share class, currency, and ADR mapping must resolve |
-| Primary-source-backed Context | Yes | Inherited | Causal claims and proposed bridges remain separate from valuation |
-| Business Drivers V2 | Yes | Inherited | Optional; second Sheet required when present |
-| GTM & Market | Yes | Inherited | Role- and evidence-separated |
-| Leadership & Execution | Yes | Inherited | Attributable evidence and counterevidence required |
-| Ordinary source-forward valuation | Yes | Compatibility only | Strict horizon and definition requirements |
-| Ordinary reported-trend valuation | Yes | Compatibility only | Requires comparable positive reported anchors |
-| Issuer-adjusted reported-trend exception | Yes | Compatibility only | Requires complete issuer reconciliations |
-| Research-only publication | Yes | Extended schemas under test | Withholds all valuation and recommendation outputs |
-| Pre-profit peer-forward-GP valuation | No | Yes, unqualified | Requires a source-complete 5–12 member peer set |
-| Convertible/preferred capital-claims solver | No | Yes, unqualified | Requires symmetric complete claim and share ledgers |
-| Audited 14-tab workbook | Yes | Extended profile under test | Zero-formula or mismatched workbooks fail |
-| Native Google Sheet readback | Yes | Extended sentinels under test | External Google permission required |
-| Private Sites views | Yes | Extended renderer under test | External Sites permission required |
+| Capability | Stable v1.0.0 | Public-v2 candidate | Experimental V15 | Notes |
+|---|---:|---:|---:|---|
+| Exact listed-instrument identity | Yes | Mechanics pass | Inherited | Exchange, share class, currency, and ADR mapping must resolve |
+| Primary-source-backed Context | Yes | Mechanics pass | Inherited | Causal claims and proposed bridges remain separate from valuation |
+| Packet 1.9 analysis-coverage ledger | No | Unqualified RC | No | Ten required research families with explicit gaps |
+| Executable Business Drivers workbook DAG | No | Unqualified RC | No | Conditional second Sheet when a validated model exists |
+| GTM & Market | Yes | Mechanics pass | Inherited | Role- and evidence-separated |
+| Leadership & Execution | Yes | Mechanics pass | Inherited | Attributable evidence and counterevidence required |
+| Ordinary source-forward valuation | Yes | Retained under canary | Compatibility only | Strict horizon and definition requirements |
+| Ordinary reported-trend valuation | Yes | Retained under canary | Compatibility only | Requires comparable positive reported anchors |
+| Issuer-adjusted reported-trend exception | Yes | Retained under canary | Compatibility only | Requires complete issuer reconciliations |
+| Research-only publication | Yes | Hardened RC path | Extended schemas under test | Withholds all valuation and recommendation outputs |
+| Pre-profit peer-forward-GP valuation | No | No | Yes, unqualified | Requires a source-complete 5–12 member peer set |
+| Convertible/preferred capital-claims solver | No | No | Yes, unqualified | Requires symmetric complete claim and share ledgers |
+| Audited 14-tab workbook | Yes | Hardened RC profile | Extended profile under test | Zero-formula or mismatched workbooks fail |
+| Native Google Sheet readback | Yes | Hardened RC bindings | Extended sentinels under test | External Google permission required |
+| Private Sites views | Yes | Hardened RC views | Extended renderer under test | External Sites permission required |
 
 ## Security-type support
 
@@ -59,10 +75,12 @@ securities.
 
 ## Meaning of stable
 
-Stable means the package has a versioned contract, deterministic builders and
-validators, compatibility coverage, and is allowed to execute the default
-workflow. It does not mean every ticker is eligible, every source is available,
-or every conclusion is correct.
+Stable means a published package has a versioned contract, deterministic
+builders and validators, compatibility coverage, passed its required
+qualification evidence, and is allowed to execute the default production
+workflow. At present that is tag v1.0.0, not the public-v2 branch. It does not
+mean every ticker is eligible, every source is available, or every conclusion
+is correct.
 
 Stable completion also depends on external services. Missing Google Sheets or
 Sites access causes a resumable blocked run; it is not a repository defect and
@@ -77,3 +95,11 @@ status records that promotion is not authorized and it may not replace stable.
 
 Mechanics coverage and synthetic examples are necessary but insufficient. See
 [Valuation lanes](VALUATION_LANES.md) and [Contributing](../CONTRIBUTING.md).
+
+## Meaning of release candidate
+
+Release candidate means the intended mechanics and contracts are implemented
+and testable but the required source-backed rubric canaries and live delivery
+runs have not yet qualified the channel. Explicit opt-in authorizes evaluation
+only. It does not authorize production use, promotion, or an investment
+recommendation.

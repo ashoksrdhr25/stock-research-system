@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import sys
 import unittest
@@ -36,6 +37,20 @@ from technical_entry import build_technical_entry  # noqa: E402
 
 
 class CanonicalPacketTests(unittest.TestCase):
+    def test_schema_declares_packet_v19_sparse_executive_summary_arrays(self) -> None:
+        schema_path = SCRIPT_DIR.parent / "schemas" / "canonical-research-packet-v1.schema.json"
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        for name in ("executiveSummaryV1Sparse", "executiveSummaryV2Sparse"):
+            definition = schema["$defs"][name]
+            self.assertEqual(0, definition["properties"]["gtmTakeawayIds"]["minItems"])
+            self.assertEqual(0, definition["properties"]["leadershipChallengeIds"]["minItems"])
+            self.assertEqual(0, definition["properties"]["watchReferences"]["minItems"])
+        serialized_conditions = json.dumps(schema["allOf"], sort_keys=True)
+        self.assertIn("partial_with_explicit_gaps", serialized_conditions)
+        self.assertIn("not_applicable", serialized_conditions)
+        self.assertIn("gtmMarket", serialized_conditions)
+        self.assertIn("leadershipExecution", serialized_conditions)
+
     def test_v3_scenario_policy_is_not_rebuilt_by_v2_builder(self) -> None:
         scenarios = [
             {
@@ -550,6 +565,40 @@ class CanonicalPacketTests(unittest.TestCase):
         packet["executiveSummary"]["version"] = "executive-summary-v2"
         return packet, manifest, context
 
+    def add_v19_analysis_coverage(self, packet: dict) -> dict:
+        packet["packetVersion"] = "1.9"
+        present = {
+            "financials": True,
+            "earnings_catalysts": False,
+            "balance_sheet": False,
+            "market_landscape": False,
+            "competition": True,
+            "game_theory": False,
+            "social_customer_evidence": True,
+            "business_drivers": "businessDrivers" in packet,
+            "gtm": True,
+            "leadership": True,
+        }
+        packet["analysisCoverage"] = {}
+        for family, has_payload in present.items():
+            packet["analysisCoverage"][family] = {
+                "status": "complete" if has_payload else "insufficient_disclosure",
+                "materiality": "material" if has_payload else "supporting",
+                "rationale": (
+                    "The canonical evidence family is populated."
+                    if has_payload
+                    else "The reviewed public source set does not disclose a complete family."
+                ),
+                "sourceIds": ["SRC-PRIMARY"],
+                "knownOmissions": [] if has_payload else [f"No complete {family} schedule."],
+                "readerImplication": (
+                    "This evidence can be used directly."
+                    if has_payload
+                    else "Treat conclusions in this family as unresolved."
+                ),
+            }
+        return packet["analysisCoverage"]
+
     def test_legacy_aliases_normalize_without_rounding(self) -> None:
         packet, manifest, context = self.legacy_components()
         normalized = normalize_canonical_packet(packet, manifest=manifest, context_packet=context)
@@ -579,6 +628,152 @@ class CanonicalPacketTests(unittest.TestCase):
         self.assertEqual("not_issued", normalized["decision"]["investmentDecisionStatus"])
         self.assertNotIn("recommendationClass", normalized["decision"])
         self.assertNotIn("scenarios", normalized["valuationModel"])
+        self.assertEqual([], validate_canonical_packet(normalized))
+
+    def test_v19_requires_and_normalizes_complete_analysis_coverage(self) -> None:
+        packet, manifest, context = self.research_only_components()
+        packet["packetVersion"] = "1.9"
+        manifest["artifacts"]["canonicalPacket"]["packetVersion"] = "1.9"
+        with self.assertRaisesRegex(CanonicalPacketError, "analysisCoverage is required"):
+            normalize_canonical_packet(packet, manifest=manifest, context_packet=context)
+
+        self.add_v19_analysis_coverage(packet)
+        packet["analysisCoverage"]["financials"]["rationale"] = "  Audited   history is populated.  "
+        packet["analysisCoverage"]["financials"]["sourceIds"] = ["SRC-MARKET", "SRC-PRIMARY"]
+        normalized = normalize_canonical_packet(
+            packet, manifest=manifest, context_packet=context
+        )
+        self.assertEqual("Audited history is populated.", normalized["analysisCoverage"]["financials"]["rationale"])
+        self.assertEqual(["SRC-MARKET", "SRC-PRIMARY"], normalized["analysisCoverage"]["financials"]["sourceIds"])
+        self.assertEqual([], validate_canonical_packet(normalized))
+
+    def test_v19_normalizes_sparse_gtm_and_leadership_as_explicit_gaps(self) -> None:
+        packet, manifest, context = self.research_only_components()
+        packet["packetVersion"] = "1.9"
+        manifest["artifacts"]["canonicalPacket"]["packetVersion"] = "1.9"
+        self.add_v19_analysis_coverage(packet)
+        del packet["gtmMarket"]
+        del packet["leadershipExecution"]
+        packet["executiveSummary"]["gtmTakeawayIds"] = []
+        packet["executiveSummary"]["leadershipChallengeIds"] = []
+        packet["executiveSummary"]["watchReferences"] = [
+            row
+            for row in packet["executiveSummary"]["watchReferences"]
+            if row["kind"] == "business_monitoring"
+        ]
+        for family in ("competition", "social_customer_evidence", "gtm", "leadership"):
+            packet["analysisCoverage"][family].update(
+                {
+                    "status": "insufficient_disclosure",
+                    "materiality": "material",
+                    "knownOmissions": [f"No fully validated {family} surface."],
+                    "readerImplication": "Treat the missing surface as an explicit diligence gap.",
+                }
+            )
+        normalized = normalize_canonical_packet(
+            packet, manifest=manifest, context_packet=context
+        )
+        self.assertNotIn("gtmMarket", normalized)
+        self.assertNotIn("leadershipExecution", normalized)
+        self.assertEqual([], normalized["executiveSummary"]["gtmTakeawayIds"])
+        self.assertEqual([], validate_canonical_packet(normalized))
+
+    def test_v19_analysis_coverage_mutations_fail_closed(self) -> None:
+        packet, manifest, context = self.research_only_components()
+        packet["packetVersion"] = "1.9"
+        manifest["artifacts"]["canonicalPacket"]["packetVersion"] = "1.9"
+        self.add_v19_analysis_coverage(packet)
+        cases = [
+            (
+                "unresolved source",
+                lambda value: value["financials"].__setitem__("sourceIds", ["SRC-MISSING"]),
+                "unresolved",
+            ),
+            (
+                "silent partial gap",
+                lambda value: value["financials"].update(
+                    {"status": "partial_with_explicit_gaps", "knownOmissions": []}
+                ),
+                "requires sourceIds and knownOmissions",
+            ),
+            (
+                "not material material family",
+                lambda value: value["financials"].__setitem__("materiality", "not_material"),
+                "not_material",
+            ),
+            (
+                "missing family",
+                lambda value: value.pop("game_theory"),
+                "required families",
+            ),
+        ]
+        for label, mutate, expected in cases:
+            broken = copy.deepcopy(packet)
+            mutate(broken["analysisCoverage"])
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(CanonicalPacketError, expected):
+                    normalize_canonical_packet(
+                        broken, manifest=manifest, context_packet=context
+                    )
+
+    def test_v19_analysis_coverage_reconciles_dispositions_to_surfaces(self) -> None:
+        packet, manifest, context = self.research_only_components()
+        packet["packetVersion"] = "1.9"
+        manifest["artifacts"]["canonicalPacket"]["packetVersion"] = "1.9"
+        self.add_v19_analysis_coverage(packet)
+
+        not_applicable = copy.deepcopy(packet)
+        not_applicable["analysisCoverage"]["financials"].update(
+            {
+                "status": "not_applicable",
+                "materiality": "not_material",
+                "knownOmissions": [],
+            }
+        )
+        with self.assertRaisesRegex(CanonicalPacketError, "is populated"):
+            normalize_canonical_packet(
+                not_applicable, manifest=manifest, context_packet=context
+            )
+
+        complete_without_surface = copy.deepcopy(packet)
+        complete_without_surface["analysisCoverage"]["earnings_catalysts"].update(
+            {
+                "status": "complete",
+                "materiality": "supporting",
+                "knownOmissions": [],
+            }
+        )
+        complete_without_surface["earningsTracker"] = {
+            "status": "complete",
+            "headline": "Metadata is not substantive evidence.",
+        }
+        with self.assertRaisesRegex(CanonicalPacketError, "absent or empty"):
+            normalize_canonical_packet(
+                complete_without_surface, manifest=manifest, context_packet=context
+            )
+
+    def test_v15_v16_and_experimental_v17_v18_remain_coverage_compatible(self) -> None:
+        for version in ("1.5", "1.6", "1.7", "1.8"):
+            packet, manifest, context = self.research_only_components()
+            packet["packetVersion"] = version
+            manifest["artifacts"]["canonicalPacket"]["packetVersion"] = version
+            if version == "1.5":
+                with self.assertRaisesRegex(CanonicalPacketError, "research_only requires packetVersion 1.6"):
+                    normalize_canonical_packet(packet, manifest=manifest, context_packet=context)
+                continue
+            normalized = normalize_canonical_packet(
+                packet, manifest=manifest, context_packet=context
+            )
+            self.assertNotIn("analysisCoverage", normalized)
+            self.assertEqual([], validate_canonical_packet(normalized))
+
+    def test_high_margin_reason_code_is_controlled(self) -> None:
+        packet, manifest, context = self.research_only_components()
+        attempt = packet["valuationModel"]["eligibility"]["policyAttempts"][0]
+        attempt["reasonCodes"] = ["reported_operating_margin_above_policy_maximum"]
+        normalized = normalize_canonical_packet(
+            packet, manifest=manifest, context_packet=context
+        )
         self.assertEqual([], validate_canonical_packet(normalized))
 
     def test_research_only_requires_packet_v16(self) -> None:

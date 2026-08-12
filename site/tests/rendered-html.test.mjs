@@ -66,3 +66,52 @@ test("generic report components contain no deployment or spreadsheet identity", 
     for (const token of forbidden) assert.equal(source.includes(token), false, file);
   }
 });
+
+test("research-only uses the complete investment composition and keeps valuation outputs behind the valued branch", async () => {
+  const source = await readFile(new URL("../components/research-report.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /return <ResearchOnlyReport/);
+  for (const section of ["landscape", "competition", "financials", "earnings", "balance", "technical", "backtest", "social", "audit"]) {
+    assert.match(source, new RegExp(`id=["']${section}["']`));
+  }
+  assert.match(source, /Valuation outputs intentionally absent/);
+  assert.match(source, /No rating, scenario target, expected return, loss probability, 2x verdict, valuation entry ceiling, actionable range/);
+});
+
+test("management brief includes synthesis, official sources, audit traces, and visible gap cards", async () => {
+  const [summary, coverage, action] = await Promise.all([
+    readFile(new URL("../components/executive-summary-report.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/analysis-coverage.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/management-decision.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(summary, /What changed/);
+  assert.match(summary, /Why it matters/);
+  assert.match(summary, /What to do now/);
+  assert.match(summary, /Official update source pack/);
+  assert.match(summary, /Evidence trace/);
+  assert.match(coverage, /Legacy coverage preview/);
+  assert.match(coverage, /not a canonical coverage disposition/);
+  assert.match(action, /NO INVESTMENT DECISION/);
+});
+
+test("packet 1.9 sparse GTM and Leadership surfaces keep visible gap routes and summary cards", async () => {
+  const [page, report, summary, switcher] = await Promise.all([
+    readFile(new URL("../app/research/[ticker]/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/research-report.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/executive-summary-report.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/report-mode-switch.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(page, /report\.gtmMarket \|\| report\.analysisCoverage\?\.gtm/);
+  assert.match(page, /report\.leadershipExecution \|\| report\.analysisCoverage\?\.leadership/);
+  assert.match(report, /function CoverageGapReport/);
+  assert.match(report, /This route remains visible so an omitted surface cannot be mistaken for a neutral conclusion/);
+  assert.match(summary, /family="gtm"/);
+  assert.match(summary, /family="leadership"/);
+  assert.match(switcher, /report\.gtmMarket \|\| report\.analysisCoverage\?\.gtm/);
+  assert.match(switcher, /report\.leadershipExecution \|\| report\.analysisCoverage\?\.leadership/);
+});
+
+test("generic investment memo contains no hard-coded company conclusion", async () => {
+  const source = await readFile(new URL("../components/research-report.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /Execution and product strength are real/);
+  assert.match(source, /primaryDownside \|\| report\.decision\.primaryWayToBeWrong/);
+});

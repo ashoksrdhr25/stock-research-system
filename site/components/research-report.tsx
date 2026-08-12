@@ -2,16 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import type { BusinessDriversModelV1, BusinessDriversModelV2, StockResearchSnapshot } from "../lib/report-types";
+import type { BusinessDriversModelV1, BusinessDriversModelV2, SparseResearchViewKey, StockResearchSnapshot } from "../lib/report-types";
 import { ContextReport } from "./context-report";
 import { BusinessDriversReport } from "./business-drivers-report";
 import { ExecutiveSummaryReport } from "./executive-summary-report";
 import { GtmMarketReport } from "./gtm-market-report";
 import { LeadershipExecutionReport } from "./leadership-execution-report";
-import { ResearchOnlyReport } from "./research-only-report";
 import { formatDriverMetric } from "./business-drivers-report-v2";
+import { AnalysisCoveragePanel, AnalysisGapCard } from "./analysis-coverage";
+import { ManagementActionBanner } from "./management-decision";
 import { ReportModeSwitch } from "./report-mode-switch";
 import type { ReportView } from "./report-mode-switch";
+import { ResearchViewTopbar } from "./additive-report-shared";
 import {
   compactNumber,
   FinancialTrend,
@@ -37,6 +39,8 @@ const sections = [
   ["social", "Social context"],
   ["audit", "Sources & checks"],
 ] as const;
+
+const researchOnlySections = sections.map(([id, label]) => [id, id === "overview" ? "Research status" : id === "valuation" ? "Valuation eligibility" : label] as const);
 
 const splitStatements = (value: string) => value.split(";").map((item) => item.trim()).filter(Boolean);
 const uniqueStatements = (values: string[]) => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -153,13 +157,34 @@ export function ResearchReport({ report, view = "investment" }: { report: StockR
   if (view === "drivers" && report.businessDrivers) return <BusinessDriversReport report={report} />;
   if (view === "gtm" && report.gtmMarket) return <GtmMarketReport report={report} />;
   if (view === "leadership" && report.leadershipExecution) return <LeadershipExecutionReport report={report} />;
-  if (report.publication.mode === "research_only") return <ResearchOnlyReport report={report} />;
+  if (view === "gtm" && report.analysisCoverage?.gtm) return <CoverageGapReport report={report} family="gtm" title="Customers & GTM" />;
+  if (view === "leadership" && report.analysisCoverage?.leadership) return <CoverageGapReport report={report} family="leadership" title="Leadership & Execution" />;
   return <InvestmentReport report={report} />;
+}
+
+function CoverageGapReport({ report, family, title }: { report: StockResearchSnapshot; family: SparseResearchViewKey; title: string }) {
+  const item = report.analysisCoverage![family];
+  return (
+    <div className="research-site additive-site evidence-gap-site">
+      <ResearchViewTopbar report={report} view={family === "gtm" ? "gtm" : "leadership"} label={title} />
+      <main className="executive-summary-main">
+        <section className="executive-summary-hero">
+          <div><span className="eyebrow">Explicit evidence boundary / {report.identity.analysisDate}</span><h1>{title}</h1><p>{item.readerImplication}</p></div>
+          <div className="summary-boundary"><strong>No synthetic analysis</strong><span>This route remains visible so an omitted surface cannot be mistaken for a neutral conclusion.</span></div>
+        </section>
+        <AnalysisGapCard report={report} family={family} />
+        <AnalysisCoveragePanel report={report} compact />
+      </main>
+    </div>
+  );
 }
 
 function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
   const [activeSection, setActiveSection] = useState("overview");
   const latestBalance = report.balanceSheet.history.at(-1);
+  const latestEarnings = [...report.earnings.rows]
+    .filter((row) => row.date)
+    .sort((left, right) => right.date.localeCompare(left.date))[0] || report.earnings.rows[0];
   const catalyst = (name: string) => report.earnings.catalysts.find((item) => item.item.toLowerCase().includes(name));
   const preEvent = catalyst("pre-event trade verdict");
   const postEvent = catalyst("post-event chase verdict");
@@ -182,6 +207,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
   const hasAuditSheet = Boolean(report.links.googleSheet);
   const analysisDate = report.identity.analysisDate;
   const isFullPolicy = report.publication.mode === "full";
+  const isResearchOnly = report.publication.mode === "research_only";
   const isPreprofitV5 = isFullPolicy && report.publication.valuationPolicyStatus === "preprofit_capital_intensive_v2_qualified";
   const isPreprofitV4 = isFullPolicy && report.publication.valuationPolicyStatus === "preprofit_capital_intensive_v1_qualified";
   const isQualifiedPreprofit = isPreprofitV5 || isPreprofitV4;
@@ -193,17 +219,21 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
   const instrumentLabel = report.listedInstrument
     ? `${report.listedInstrument.exchange} · ${readableEnum(report.listedInstrument.instrumentType)}`
     : `${report.identity.benchmark} benchmark`;
-  const rating = isFullPolicy ? readableEnum(report.decision.recommendationClass) : report.decision.recommendation || "Legacy conclusion";
-  const technicalPosture = isFullPolicy ? readableEnum(report.decision.technicalPosture) : report.technical.action;
+  const rating = isFullPolicy ? readableEnum(report.decision.recommendationClass) : isResearchOnly ? "Decision withheld" : report.decision.recommendation || "Legacy conclusion";
+  const technicalPosture = isFullPolicy || isResearchOnly ? readableEnum(report.decision.technicalPosture) : report.technical.action;
   const twoXVerdict = isFullPolicy ? readableEnum(report.decision.twoXVerdict) : report.headlineMetrics.twoXGatePasses ? "legacy gate passes" : "legacy gate does not pass";
-  const entryHeadline = !isFullPolicy
+  const entryHeadline = isResearchOnly
+    ? "Technical evidence is monitoring-only"
+    : !isFullPolicy
     ? "Historical entry commentary"
     : report.decision.actionableBuyRange
       ? "Actionable valuation/technical overlap"
       : report.decision.recommendationClass === "buy"
         ? "Fundamentals qualify; timing does not"
         : "No actionable entry at this snapshot";
-  const changeHeadline = !isFullPolicy
+  const changeHeadline = isResearchOnly
+    ? "What would unlock a valued update"
+    : !isFullPolicy
     ? "Historical methodology"
     : report.decision.recommendationClass === "buy"
       ? "What would invalidate the rating"
@@ -248,12 +278,13 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
       },
       { rootMargin: "-15% 0px -68% 0px", threshold: [0.05, 0.2, 0.5] },
     );
-    sections.forEach(([id]) => {
+    const visibleSections = isResearchOnly ? researchOnlySections : sections;
+    visibleSections.forEach(([id]) => {
       const element = document.getElementById(id);
       if (element) observer.observe(element);
     });
     return () => observer.disconnect();
-  }, []);
+  }, [isResearchOnly]);
 
   const financialSparklines = useMemo(
     () => new Map(report.financials.rows.map((row) => [row.metric, row.values])),
@@ -273,7 +304,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
             <span>{report.identity.ticker}</span>
             {instrumentId ? <span>{instrumentId}</span> : null}
             <span>Analysis {analysisDate}</span>
-            <span className={`publication-badge ${isFullPolicy ? "current" : "legacy"}`}>{isFullPolicy ? "Current decision format" : "Legacy"}</span>
+            <span className={`publication-badge ${isFullPolicy ? "current" : isResearchOnly ? "research-only" : "legacy"}`}>{isFullPolicy ? "Current decision format" : isResearchOnly ? "Research-only" : "Legacy"}</span>
             {hasAuditSheet
               ? <a href={report.links.googleSheet} target="_blank" rel="noreferrer">Open audit sheet</a>
               : <span>Audit sheet pending</span>}
@@ -291,22 +322,28 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
             </div>
           </div>
           <nav>
-            {sections.map(([id, label], index) => (
+            {(isResearchOnly ? researchOnlySections : sections).map(([id, label], index) => (
               <a href={`#${id}`} className={activeSection === id ? "active" : ""} key={id}>
                 <span>{String(index + 1).padStart(2, "0")}</span>{label}
               </a>
             ))}
           </nav>
           <div className="nav-footer">
-            <span className={`publication-badge ${isFullPolicy ? "current" : "legacy"}`}>{isFullPolicy ? report.publication.policyVersion : "Legacy / unqualified"}</span>
+            <span className={`publication-badge ${isFullPolicy ? "current" : isResearchOnly ? "research-only" : "legacy"}`}>{isFullPolicy || isResearchOnly ? report.publication.policyVersion : "Legacy / unqualified"}</span>
             <StatusPill value={failedChecks.length ? `${failedChecks.length} checks need review` : `${report.checks.length} checks OK`} />
-            <small>{isPreprofitV5 ? "Qualified claim-aware peer-yield valuation; current price affects returns only." : isPreprofitV4 ? "Qualified price-independent peer-yield valuation; current price affects returns only." : isFullPolicy ? "Controlled decision format; legacy relative valuation remains unqualified." : "Archived methodology. Do not treat as current-policy evidence."}</small>
+            <small>{isResearchOnly ? "Full non-valuation dossier; investment decision intentionally withheld." : isPreprofitV5 ? "Qualified claim-aware peer-yield valuation; current price affects returns only." : isPreprofitV4 ? "Qualified price-independent peer-yield valuation; current price affects returns only." : isFullPolicy ? "Controlled decision format; legacy relative valuation remains unqualified." : "Archived methodology. Do not treat as current-policy evidence."}</small>
           </div>
         </aside>
 
         <main className="report-main">
           <section id="overview" className="report-section overview-section">
-            {!isFullPolicy ? (
+            <ManagementActionBanner report={report} compact />
+            {isResearchOnly ? (
+              <div className="research-only-banner" role="note">
+                <strong>Research published; investment decision withheld</strong>
+                <span>{report.decision.valuationStatusExplanation}. All available non-valuation evidence remains below; technical levels are monitoring-only.</span>
+              </div>
+            ) : !isFullPolicy ? (
               <div className="legacy-report-banner" role="note">
                 <strong>Legacy research snapshot</strong>
                 <span>This report predates the controlled decision policy. Its conclusion and ranges remain visible for historical reference, but are excluded from current-policy counts and evidence.</span>
@@ -325,22 +362,22 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
             ) : null}
             <div className="overview-heading">
               <div>
-                <span className="eyebrow">Public equity research / {analysisDate}</span>
+                <span className="eyebrow">{isResearchOnly ? "Public equity research dossier" : "Public equity research"} / {analysisDate}</span>
                 <h1>{report.identity.company} <span>({report.identity.ticker})</span></h1>
                 <p className="thesis-lede">{report.decision.thesis}</p>
                 <DecisionBridgeBadges ids={report.decision.contextBridgeIds?.thesis} />
               </div>
               <div className="decision-stamp">
-                <span>{isFullPolicy ? "Fundamental rating" : "Legacy conclusion"}</span>
+                <span>{isFullPolicy ? "Fundamental rating" : isResearchOnly ? "Investment status" : "Legacy conclusion"}</span>
                 <strong>{rating}</strong>
                 <StatusPill value={technicalPosture} />
-                {isFullPolicy ? <small>{report.decision.recommendationExplanation}</small> : null}
+                {isFullPolicy ? <small>{report.decision.recommendationExplanation}</small> : isResearchOnly ? <small>{report.decision.valuationUnlockCondition}</small> : null}
               </div>
             </div>
 
             <div className="snapshot-note">
-              <strong>{isPreprofitV5 ? "Controlled decision fields, one frozen snapshot; V15 claim-aware target construction is qualified and price-independent." : isPreprofitV4 ? "Controlled decision fields, one frozen snapshot; V4 target construction is qualified and price-independent." : isFullPolicy ? "Controlled decision fields, one frozen snapshot; valuation model not yet V13-qualified." : "Legacy snapshot—methodology not comparable to current policy."}</strong>
-              <span>Valuation uses {money(report.headlineMetrics.valuationPrice)} from {report.headlineMetrics.valuationPriceAsOf}.</span>
+              <strong>{isResearchOnly ? "Evidence is frozen and auditable; valuation and capital-allocation outputs are absent by policy." : isPreprofitV5 ? "Controlled decision fields, one frozen snapshot; V15 claim-aware target construction is qualified and price-independent." : isPreprofitV4 ? "Controlled decision fields, one frozen snapshot; V4 target construction is qualified and price-independent." : isFullPolicy ? "Controlled decision fields, one frozen snapshot; valuation model not yet V13-qualified." : "Legacy snapshot—methodology not comparable to current policy."}</strong>
+              {isResearchOnly ? <span>Valuation unlock: {report.decision.valuationUnlockCondition}</span> : <span>Valuation uses {money(report.headlineMetrics.valuationPrice)} from {report.headlineMetrics.valuationPriceAsOf}.</span>}
               <span>Technical setup uses {money(report.headlineMetrics.technicalPrice)} from {report.headlineMetrics.technicalPriceAsOf}.</span>
             </div>
 
@@ -357,13 +394,20 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
               </div>
             ) : null}
 
-            <div className="headline-metrics">
+            {!isResearchOnly ? <div className="headline-metrics">
               <div><span>Base target</span><strong>{money(report.headlineMetrics.baseTarget)}</strong><small>{percent(base?.return ?? null)} from valuation price</small></div>
               <div><span>Bull target</span><strong>{money(report.headlineMetrics.bullTarget)}</strong><small>{percent(bull?.return ?? null)} modeled return</small></div>
               <div><span>Expected return</span><strong>{percent(report.headlineMetrics.expectedReturn)}</strong><small>Probability weighted</small></div>
               <div><span>Probability of loss</span><strong>{percent(report.headlineMetrics.probabilityOfLoss)}</strong><small>Downside scenarios</small></div>
               <div className="gate-metric"><span>2x required</span><strong>{money(report.headlineMetrics.twoXRequired)}</strong><small>{isFullPolicy ? twoXVerdict : report.headlineMetrics.twoXGatePasses ? "Legacy gate clears" : "Legacy gate does not clear"}</small></div>
-            </div>
+            </div> : <div className="research-only-axis-grid" aria-label="Research-only status">
+              <article><span>Research status</span><strong>Published</strong><small>Investment decision not issued</small></article>
+              <article><span>Market close</span><strong>{money(report.decision.currentPrice ?? null)}</strong><small>{report.headlineMetrics.technicalPriceAsOf}</small></article>
+              <article><span>Technical timing</span><strong>{technicalPosture}</strong><small>Monitoring overlay only</small></article>
+              <article><span>Technical range</span><strong>{priceRange(report.decision.technicalBuyRange)}</strong><small>Not an actionable buy range</small></article>
+            </div>}
+
+            <AnalysisCoveragePanel report={report} compact />
 
             {driverModel?.modelVersion === "business-drivers-v2" ? (
               <InvestmentDriverHandoffV2 report={report} model={driverModel} />
@@ -405,27 +449,27 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
 
             <div className="decision-brief">
               <article>
-                <span className="eyebrow">{isFullPolicy ? "Entry discipline" : "Legacy entry commentary"}</span>
+                <span className="eyebrow">{isResearchOnly ? "Monitoring boundary" : isFullPolicy ? "Entry discipline" : "Legacy entry commentary"}</span>
                 <h3>{entryHeadline}</h3>
-                <p>{report.decision.setupBuyRange}</p>
-                {isFullPolicy && report.decision.primaryDownside ? <p className="decision-risk"><strong>Primary downside:</strong> {report.decision.primaryDownside}</p> : null}
+                <p>{isResearchOnly ? "No rating, target, valuation ceiling, or actionable entry range has been issued." : report.decision.setupBuyRange}</p>
+                {(isFullPolicy || isResearchOnly) && report.decision.primaryDownside ? <p className="decision-risk"><strong>Primary downside:</strong> {report.decision.primaryDownside}</p> : null}
               </article>
               <article>
                 <span className="eyebrow">What changes the call</span>
                 <h3>{changeHeadline}</h3>
-                <ul>{splitStatements(report.decision.confirmationTriggers).map((item) => <li key={item}>{item}</li>)}</ul>
-                {isFullPolicy && report.decision.falsifier ? <p className="decision-falsifier"><strong>Falsifier:</strong> {report.decision.falsifier}</p> : null}
+                {isResearchOnly ? <p>{report.decision.valuationUnlockCondition}</p> : <ul>{splitStatements(report.decision.confirmationTriggers).map((item) => <li key={item}>{item}</li>)}</ul>}
+                {(isFullPolicy || isResearchOnly) && report.decision.falsifier ? <p className="decision-falsifier"><strong>Falsifier:</strong> {report.decision.falsifier}</p> : null}
                 <DecisionBridgeBadges ids={report.decision.contextBridgeIds?.catalyst} />
               </article>
               <article>
-                <span className="eyebrow">Vehicle and timing</span>
-                <h3>{report.decision.vehicle}</h3>
-                <p>{report.decision.maxPositionSize}</p>
+                <span className="eyebrow">{isResearchOnly ? "Review timing" : "Vehicle and timing"}</span>
+                <h3>{isResearchOnly ? "No capital-allocation vehicle issued" : report.decision.vehicle}</h3>
+                <p>{isResearchOnly ? report.decision.valuationStatusExplanation : report.decision.maxPositionSize}</p>
                 <small>Next review: {report.decision.nextReview}</small>
               </article>
             </div>
 
-            <div className="decision-lanes">
+            {!isResearchOnly ? <div className="decision-lanes">
               {[
                 ["Pre-event setup", preEvent],
                 ["Post-event chase", postEvent],
@@ -440,7 +484,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
                   </article>
                 );
               })}
-            </div>
+            </div> : null}
             <HistoryImpact report={report} />
           </section>
 
@@ -449,6 +493,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
               <span className="section-aside">{report.marketLandscape.lanes.length} decision arenas</span>
             </SectionHeader>
             <p className="section-intro">Each row defines the category first, then follows {report.identity.ticker} across the value chain to competitors, buyers, economics, and the implication for the stock.</p>
+            <AnalysisGapCard report={report} family="market_landscape" />
             <div className="landscape-scroll" role="region" aria-label="Market landscape by category" tabIndex={0}>
               <div className="landscape-grid landscape-header">
                 <div>Category and definition</div><div>{report.identity.ticker}&apos;s position</div><div>Competitive set</div><div>What wins</div><div>Customers and profit pool</div><div>Investment implication</div>
@@ -479,6 +524,8 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
 
           <section id="competition" className="report-section">
             <SectionHeader number="03" title="Competitive position and game theory" kicker="Power, incentives, response" />
+            <AnalysisGapCard report={report} family="competition" />
+            <AnalysisGapCard report={report} family="game_theory" />
             <div className="power-layout">
               <div className="power-list">
                 {report.competition.powers.map((row) => (
@@ -491,11 +538,11 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
               </div>
               <div className="power-conclusion">
                 <span className="eyebrow">Bottom line</span>
-                <strong>Execution and product strength are real; ecosystem and customer bargaining power still cap certainty.</strong>
-                <p>{report.decision.primaryWayToBeWrong}</p>
+                <strong>{report.decision.primaryDownside || report.decision.primaryWayToBeWrong || report.decision.falsifier || "No canonical competitive conclusion was issued."}</strong>
+                <p>{report.decision.falsifier || report.decision.primaryWayToBeWrong || "Use the coverage gaps and source record below before drawing a competitive conclusion."}</p>
                 <DecisionBridgeBadges ids={report.decision.contextBridgeIds?.way_to_be_wrong} />
-                <div className="mini-stat"><span>Strongest power</span><strong>{report.competition.powers[0]?.power || "Execution"}</strong></div>
-                <div className="mini-stat"><span>Primary constraint</span><strong>{report.competition.powers.at(-1)?.counterpoint || "Competitive response"}</strong></div>
+                <div className="mini-stat"><span>Strongest documented power</span><strong>{report.competition.powers[0]?.power || "Not established"}</strong></div>
+                <div className="mini-stat"><span>Primary documented constraint</span><strong>{report.competition.powers.at(-1)?.counterpoint || "Not established"}</strong></div>
               </div>
             </div>
             <h3 className="subsection-title">Player-response map</h3>
@@ -514,6 +561,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
             <SectionHeader number="04" title="Financial history" kicker="Operating evidence">
               <span className="section-aside">{report.financials.periods.length} periods / {report.financials.rows.length} metrics</span>
             </SectionHeader>
+            <AnalysisGapCard report={report} family="financials" />
             <FinancialTrend periods={report.financials.periods} rows={report.financials.rows} />
             <DataTable label="Financial history table" className="financial-table-wrap">
               <table className="financial-table">
@@ -532,6 +580,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
 
           <section id="earnings" className="report-section">
             <SectionHeader number="05" title="Earnings and catalysts" kicker="What changed, what was priced" />
+            <AnalysisGapCard report={report} family="earnings_catalysts" />
             <DataTable label="Quarterly earnings history">
               <table className="earnings-table">
                 <thead><tr><th>Quarter</th><th>Revenue</th><th>Growth</th><th>Gross margin</th><th>Adj. EBITDA</th><th>Non-GAAP EPS</th><th>Guidance / read-through</th></tr></thead>
@@ -541,10 +590,10 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
               </table>
             </DataTable>
             <div className="catalyst-summary">
-              <article><span>Revenue surprise</span><strong>+17.5%</strong><small>Versus preview hurdle</small></article>
-              <article><span>EPS surprise</span><strong>+55.6%</strong><small>Versus preview hurdle</small></article>
-              <article><span>Guide revision</span><strong>+10pp</strong><small>Sales growth midpoint</small></article>
-              <article className="blocked-metric"><span>Options implied move</span><strong>Blocked</strong><small>Not captured pre-event</small></article>
+              <article><span>Latest revenue</span><strong>{money(latestEarnings?.revenue ?? null, 1)}mm</strong><small>{latestEarnings?.period || "No reported period"}</small></article>
+              <article><span>Revenue growth</span><strong>{percent(latestEarnings?.revenueGrowth ?? null)}</strong><small>Reported year-over-year growth</small></article>
+              <article><span>Gross margin</span><strong>{percent(latestEarnings?.grossMargin ?? null)}</strong><small>Reported quarter</small></article>
+              <article><span>Non-GAAP EPS</span><strong>{money(latestEarnings?.nonGaapEps ?? null)}</strong><small>See catalyst ledger for hurdle deltas</small></article>
             </div>
             <details className="evidence-details" open>
               <summary>Full catalyst setup gate</summary>
@@ -558,6 +607,7 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
 
           <section id="balance" className="report-section">
             <SectionHeader number="06" title="Balance sheet and capital structure" kicker="Liquidity is not the same as cash conversion" />
+            <AnalysisGapCard report={report} family="balance_sheet" />
             <div className="balance-summary">
               <div><span>Cash</span><strong>{money(latestBalance?.cash ?? null, 1)}mm</strong></div>
               <div><span>Total debt</span><strong>{money(latestBalance?.totalDebt ?? null, 1)}mm</strong></div>
@@ -584,6 +634,21 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
           </section>
 
           <section id="valuation" className="report-section">
+            {isResearchOnly ? <>
+              <SectionHeader number="07" title="Valuation eligibility" kicker="Policy boundary" />
+              <div className="research-only-banner" role="note">
+                <strong>Valuation outputs intentionally absent</strong>
+                <span>{report.decision.valuationStatusExplanation}</span>
+              </div>
+              <div className="research-only-policy-grid">
+                <article><span>What unlocks a valued update</span><strong>{report.decision.valuationUnlockCondition}</strong></article>
+                <article><span>Blocker class</span><strong>{readableEnum(report.valuation.eligibility?.blockerClass)}</strong></article>
+              </div>
+              <div className="research-only-attempts" aria-label="Valuation policy paths reviewed">
+                {(report.valuation.eligibility?.attemptedModes || []).map((attempt) => <article key={attempt.mode}><div><strong>{readableEnum(attempt.mode)}</strong><StatusPill value={readableEnum(attempt.result)} /></div><p>{attempt.reason}</p></article>)}
+              </div>
+              <p className="method-note">No rating, scenario target, expected return, loss probability, 2x verdict, valuation entry ceiling, actionable range, or position-sizing instruction is published in this release.</p>
+            </> : <>
             <SectionHeader number="07" title="Valuation and 2x gate" kicker="Price discipline" />
             <div className={`valuation-callout ${isFullPolicy ? "" : "legacy-callout"}`}>
               <StatusPill value={twoXVerdict} />
@@ -674,11 +739,12 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
                 </table>
               </DataTable>
             )}
+            </>}
           </section>
 
           <section id="technical" className="report-section">
             <SectionHeader number="08" title="Technical setup" kicker="Timing and risk control">
-              <StatusPill value={isFullPolicy ? technicalPosture : `${report.technical.action} / ${report.technical.waveConfidence} wave confidence`} />
+              <StatusPill value={isFullPolicy || isResearchOnly ? technicalPosture : `${report.technical.action} / ${report.technical.waveConfidence} wave confidence`} />
             </SectionHeader>
             <div className="technical-intro">
               <div><span>Technical close</span><strong>{money(report.technical.currentPrice)}</strong><small>{report.technical.asOfDate}</small></div>
@@ -688,18 +754,19 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
             </div>
             <LineChart data={technicalData} series={[{ key: "close", label: "Close", color: "#1b5f88" }, { key: "dma20", label: "20 DMA", color: "#c46a28" }, { key: "dma50", label: "50 DMA", color: "#26734d" }]} ariaLabel={`${report.identity.ticker} weekly close with 20 and 50 day moving averages`} />
             <div className="technical-ledger">
-              <div><span>{isFullPolicy ? "Technical range" : "Legacy buy zone"}</span><p>{isFullPolicy ? priceRange(report.decision.technicalBuyRange) : report.technical.buyZone}</p><StatusPill value={isFullPolicy ? technicalPosture : report.technical.statusByField.buy_zone || "partial"} /></div>
+              <div><span>{isFullPolicy ? "Technical range" : isResearchOnly ? "Monitoring range" : "Legacy buy zone"}</span><p>{isFullPolicy || isResearchOnly ? priceRange(report.decision.technicalBuyRange) : report.technical.buyZone}</p><StatusPill value={isFullPolicy || isResearchOnly ? technicalPosture : report.technical.statusByField.buy_zone || "partial"} /></div>
               <div><span>Support</span><p>{report.technical.support}</p><StatusPill value={report.technical.statusByField.nearest_support || "partial"} /></div>
               <div><span>Resistance</span><p>{report.technical.resistance}</p><StatusPill value={report.technical.statusByField.nearest_resistance || "partial"} /></div>
               <div><span>Gap / retest</span><p>{report.technical.gap} {report.technical.retest}</p><StatusPill value={report.technical.statusByField.breakout_retest_status || "partial"} /></div>
               <div><span>Stop / invalidation</span><p>{report.technical.stop} {report.technical.invalidation}</p><StatusPill value={report.technical.statusByField.stop_level || "partial"} /></div>
               <div className="wave-guardrail"><span>Wave guardrail</span><p><strong>Base:</strong> {report.technical.baseWave}. <strong>Alternate:</strong> {report.technical.alternateWave}.</p><StatusPill value={`${report.technical.waveConfidence} confidence`} /></div>
             </div>
-            <p className="method-note">Technical analysis affects timing, sizing, stop, and chase/no-chase only. It does not override the filing-backed thesis or valuation model.</p>
+            <p className="method-note">{isResearchOnly ? "Technical levels are monitoring evidence only. They are not a buy recommendation or an actionable entry range." : "Technical analysis affects timing, sizing, stop, and chase/no-chase only. It does not override the filing-backed thesis or valuation model."}</p>
           </section>
 
           <section id="backtest" className="report-section">
             <SectionHeader number="09" title="Prior-setup backtest" kicker="What the process missed" />
+            {!report.backtest.required && !report.backtest.asOfDate ? <div className="evidence-gap-inline"><strong>Prior setup was not reconstructed</strong><p>{report.backtest.applicabilityReason || "No eligible prior setup was identified for this release."}</p></div> : <>
             <div className="backtest-verdict">
               <strong>{report.backtest.required ? "Prior setup reconstructed against its dated evidence." : "Prior-setup review disposition."}</strong>
               <p>{report.backtest.missType}</p>
@@ -730,16 +797,18 @@ function InvestmentReport({ report }: { report: StockResearchSnapshot }) {
               {Object.entries(report.backtest.scorecard).filter(([key]) => key !== "notes").map(([key, value]) => <div key={key}><span>{key.replace(/([A-Z])/g, " $1")}</span><StatusPill value={value} /></div>)}
             </div>
             <div className="learning-callout"><span>Durable learning</span><strong>{report.backtest.learning}</strong></div>
+            </>}
           </section>
 
           <section id="social" className="report-section supporting-section">
             <SectionHeader number="10" title="Social context" kicker="Supporting evidence only" />
             <p className="section-intro">Community activity is used for attention, volatility, and crowding context. It cannot set valuation assumptions or prove customer demand.</p>
-            <DataTable label="Social evidence">
+            <AnalysisGapCard report={report} family="social_customer_evidence" />
+            {report.social.length ? <DataTable label="Social evidence">
               <table><thead><tr><th>Platform / sample</th><th>Activity</th><th>Engagement</th><th>Leaning</th><th>Interpretation</th><th>Status</th></tr></thead>
                 <tbody>{report.social.map((row) => <tr key={`${row.platform}-${row.sample}`}><th>{row.platform}<small>{row.sample}</small></th><td>{row.activity}</td><td>{row.likes === null ? "-" : `${row.likes} likes`}<br />{row.replies === null ? "" : `${row.replies} replies`}</td><td>{row.leaning}</td><td>{row.interpretation}</td><td><StatusPill value={row.status} /></td></tr>)}</tbody>
               </table>
-            </DataTable>
+            </DataTable> : <div className="evidence-gap-inline"><strong>No social evidence published</strong><p>Do not infer positive, negative, or neutral sentiment from an empty evidence set. Consult the coverage ledger for the declared limitation.</p></div>}
           </section>
 
           <section id="audit" className="report-section">

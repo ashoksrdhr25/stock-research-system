@@ -40,10 +40,20 @@ from audit_stock_research_workbook import (
     RESEARCH_ONLY_CHECK_ROWS as WORKBOOK_RESEARCH_ONLY_CHECK_ROWS,
     SCHEMA_VERSION as WORKBOOK_AUDIT_SCHEMA_VERSION,
     _required_formula_contract as workbook_required_formula_contract,
+    expected_analysis_coverage_cells,
 )
+from audit_business_drivers_workbook import (
+    PROVIDER_CONTRACT_SCHEMA_VERSION as DRIVER_PROVIDER_CONTRACT_SCHEMA_VERSION,
+    REQUIRED_TABS as DRIVER_REQUIRED_TABS,
+    SCHEMA_VERSION as DRIVER_WORKBOOK_AUDIT_SCHEMA_VERSION,
+    audit as recompute_driver_workbook_audit,
+    canonical_sha256 as driver_contract_sha256,
+)
+from provider_readback import DRIVER_CORE_COORDINATES
 
 
 SCHEMA_VERSION = "research-run-v1"
+PUBLIC_V2_RELEASE_CONTRACT = "public-stock-research-v2"
 STAGES = [
     "research",
     "context_validated",
@@ -102,7 +112,14 @@ LOCAL_ARTIFACTS = [
     "writeback",
 ]
 SITE_ARTIFACT = "siteSnapshot"
+DRIVER_WORKBOOK_ARTIFACT = "driverWorkbook"
+DRIVER_WORKBOOK_AUDIT_ARTIFACT = "driverWorkbookAudit"
 DRIVER_SHEET_ARTIFACT = "driverSheetReadback"
+DRIVER_DELIVERY_ARTIFACTS = [
+    DRIVER_WORKBOOK_ARTIFACT,
+    DRIVER_WORKBOOK_AUDIT_ARTIFACT,
+    DRIVER_SHEET_ARTIFACT,
+]
 VALUATION_ELIGIBILITY_ARTIFACT = "valuationEligibility"
 REVISION_ARTIFACTS = [*LOCAL_ARTIFACTS, SITE_ARTIFACT]
 BUSINESS_DRIVER_MODEL_VERSIONS = {"business-drivers-v1", "business-drivers-v2"}
@@ -161,6 +178,7 @@ PROTECTED_PATCH_KEYS = {
     "resumeStatus",
     "externalBlock",
     "stageHistory",
+    "releaseContractVersion",
 }
 
 
@@ -229,6 +247,11 @@ def packet_version_at_least_1_3(value: Any) -> bool:
 def packet_version_at_least_1_6(value: Any) -> bool:
     match = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?", str(value or ""))
     return bool(match and (int(match.group(1)), int(match.group(2))) >= (1, 6))
+
+
+def packet_version_at_least_1_9(value: Any) -> bool:
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?", str(value or ""))
+    return bool(match and (int(match.group(1)), int(match.group(2))) >= (1, 9))
 
 
 def sha256_file(path: Path) -> str:
@@ -918,6 +941,7 @@ def validate_workbook_audit(
     artifact_paths: dict[str, Path],
     errors: list[str],
     publication_mode: str = "valued",
+    canonical: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     research_only = publication_mode == "research_only"
     audit_ref = artifacts.get("workbookAudit")
@@ -1026,6 +1050,24 @@ def validate_workbook_audit(
     add(errors, isinstance(number_formats, list), "workbook audit numberFormats must be an array")
     for entry in number_formats if isinstance(number_formats, list) else []:
         add(errors, isinstance(entry, dict) and entry.get("percent") is False, "workbook audit contains a percent-formatted price or target")
+    expected_coverage_cells = (
+        expected_analysis_coverage_cells(canonical)
+        if isinstance(canonical, dict) and canonical.get("analysisCoverage") is not None
+        else {}
+    )
+    actual_coverage_cells = audit.get("analysisCoverageCells")
+    if expected_coverage_cells:
+        add(
+            errors,
+            actual_coverage_cells == expected_coverage_cells,
+            "workbook audit analysisCoverageCells differ from the canonical packet",
+        )
+    else:
+        add(
+            errors,
+            actual_coverage_cells in (None, {}),
+            "workbook audit contains analysisCoverageCells absent from the canonical packet",
+        )
     return audit
 
 
@@ -1207,6 +1249,14 @@ def validate_release_lineage(
     revision_artifacts = REVISION_ARTIFACTS.copy()
     if manifest_publication_mode(manifest) == "research_only":
         revision_artifacts.insert(-1, VALUATION_ELIGIBILITY_ARTIFACT)
+    if (
+        manifest.get("releaseContractVersion") == PUBLIC_V2_RELEASE_CONTRACT
+        and any(
+            label in artifacts or label in prior_artifacts
+            for label in DRIVER_DELIVERY_ARTIFACTS
+        )
+    ):
+        revision_artifacts[-1:-1] = DRIVER_DELIVERY_ARTIFACTS
     for label in revision_artifacts:
         prior_ref = prior_artifacts.get(label)
         add(errors, isinstance(prior_ref, dict), f"lineage.priorArtifacts.{label} is required")
@@ -1263,6 +1313,12 @@ def validate_release_lineage(
         labels_to_compare.extend(LOCAL_ARTIFACTS)
         if manifest_publication_mode(manifest) == "research_only":
             labels_to_compare.append(VALUATION_ELIGIBILITY_ARTIFACT)
+        if manifest.get("releaseContractVersion") == PUBLIC_V2_RELEASE_CONTRACT:
+            labels_to_compare.extend(
+                label
+                for label in DRIVER_DELIVERY_ARTIFACTS
+                if label in artifacts or label in prior_artifacts
+            )
     if reached(manifest, "site_validated"):
         labels_to_compare.append(SITE_ARTIFACT)
     for label in labels_to_compare:
@@ -1293,6 +1349,7 @@ def validate_site_snapshot(
     artifacts: dict[str, Any],
     path: Path,
     errors: list[str],
+    canonical: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     try:
         snapshot = load_json(path)
@@ -1372,7 +1429,242 @@ def validate_site_snapshot(
             generated_timestamp >= verified_timestamp,
             "Sites snapshot was generated before the Sheet was verified",
         )
+    if isinstance(canonical, dict) and canonical.get("analysisCoverage") is not None:
+        add(
+            errors,
+            snapshot.get("analysisCoverage") == canonical.get("analysisCoverage"),
+            "Sites snapshot analysisCoverage differs from the canonical packet",
+        )
+    if isinstance(canonical, dict) and packet_version_at_least_1_9(
+        canonical.get("packetVersion")
+    ):
+        # Packet 1.9 always carries Executive Summary but may legitimately omit
+        # GTM or Leadership when the matching coverage disposition is
+        # insufficient_disclosure or not_applicable. Bind every surface
+        # independently so a sparse packet cannot fall through the historical
+        # all-three-or-none branch and publish altered or invented content.
+        for field in ("executiveSummary", "gtmMarket", "leadershipExecution"):
+            canonical_has_field = field in canonical
+            snapshot_has_field = field in snapshot
+            add(
+                errors,
+                snapshot_has_field == canonical_has_field,
+                f"Sites snapshot {field} presence differs from the canonical packet",
+            )
+            if canonical_has_field and snapshot_has_field:
+                add(
+                    errors,
+                    snapshot.get(field) == canonical.get(field),
+                    f"Sites snapshot {field} differs from the canonical packet",
+                )
     return snapshot
+
+
+def validate_driver_workbook_delivery_artifacts(
+    *,
+    manifest: dict[str, Any],
+    manifest_path: Path,
+    artifacts: dict[str, Any],
+    canonical_drivers: dict[str, Any],
+    artifact_paths: dict[str, Path],
+    errors: list[str],
+) -> dict[str, Any] | None:
+    """Bind the local Driver XLSX/audit before trusting provider readback.
+
+    ``sourceWorkbookSha256`` is a compatibility alias for the exported
+    nine-tab Driver XLSX byte hash. It never identifies the later 14-tab main
+    workbook and is deliberately not embedded into the XLSX itself.
+    """
+
+    ticker = str(manifest.get("ticker") or "")
+    for label in (DRIVER_WORKBOOK_ARTIFACT, DRIVER_WORKBOOK_AUDIT_ARTIFACT):
+        path = validate_artifact_ref(
+            manifest_path,
+            ticker,
+            label,
+            artifacts.get(label),
+            errors,
+        )
+        if path is not None:
+            artifact_paths[label] = path
+
+    workbook_path = artifact_paths.get(DRIVER_WORKBOOK_ARTIFACT)
+    audit_path = artifact_paths.get(DRIVER_WORKBOOK_AUDIT_ARTIFACT)
+    if workbook_path is None or audit_path is None:
+        return None
+    if workbook_path.suffix.lower() != ".xlsx":
+        errors.append("Driver workbook artifact must be an exported .xlsx file")
+    try:
+        audit = load_json(audit_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        errors.append(f"Driver workbook audit is not valid JSON: {exc}")
+        return None
+
+    try:
+        recalculated_audit = recompute_driver_workbook_audit(
+            workbook_path,
+            canonical_drivers,
+            ticker=ticker,
+            run_id=str(manifest.get("runId") or ""),
+        )
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        errors.append(f"Driver workbook direct re-audit failed: {exc}")
+        return None
+    add(
+        errors,
+        recalculated_audit == audit,
+        "Driver workbook audit differs from a direct deterministic re-audit",
+    )
+
+    workbook_hash = sha256_file(workbook_path)
+    audit_ref = artifacts.get(DRIVER_WORKBOOK_AUDIT_ARTIFACT)
+    audit_hash = sha256_file(audit_path)
+    economic_hash = canonical_drivers.get("economicModelSha256")
+    add(
+        errors,
+        audit.get("schemaVersion") == DRIVER_WORKBOOK_AUDIT_SCHEMA_VERSION,
+        f"Driver workbook audit schemaVersion must be {DRIVER_WORKBOOK_AUDIT_SCHEMA_VERSION}",
+    )
+    add(errors, audit.get("pass") is True, "Driver workbook audit must pass")
+    add(errors, audit.get("ticker") == ticker, "Driver workbook audit ticker differs from manifest")
+    add(errors, audit.get("runId") == manifest.get("runId"), "Driver workbook audit runId differs from manifest")
+    add(errors, audit.get("workbookFileName") == workbook_path.name, "Driver workbook audit filename differs from artifact")
+    add(errors, audit.get("workbookSha256") == workbook_hash, "Driver workbook audit hash differs from Driver XLSX")
+    add(
+        errors,
+        audit.get("sourceWorkbookSha256") == workbook_hash,
+        "Driver workbook audit sourceWorkbookSha256 must equal the Driver XLSX hash",
+    )
+    add(
+        errors,
+        audit.get("sourceWorkbookSha256Meaning")
+        == "exported_9_tab_driver_xlsx_byte_sha256",
+        "Driver workbook audit must declare the Driver-XLSX source hash meaning",
+    )
+    add(errors, audit.get("modelVersion") == "business-drivers-v2", "Driver workbook audit modelVersion is invalid")
+    add(errors, audit.get("modelSha256") == economic_hash, "Driver workbook audit model hash differs from canonical Business Drivers")
+    add(errors, audit.get("economicModelSha256") == economic_hash, "Driver workbook audit economic hash differs from canonical Business Drivers")
+    add(errors, audit.get("tabs") == DRIVER_REQUIRED_TABS, "Driver workbook audit must contain the exact 9-tab order")
+    add(
+        errors,
+        isinstance(audit.get("formulaCount"), int)
+        and not isinstance(audit.get("formulaCount"), bool)
+        and audit.get("formulaCount") > 0,
+        "Driver workbook audit must prove formula cells",
+    )
+    add(errors, audit.get("localOnly") is True, "Driver workbook audit must preserve its local-only boundary")
+    add(errors, audit.get("nativeGoogleSheetCreated") is False, "Driver workbook audit cannot claim native Google creation")
+    add(errors, audit.get("providerReadbackVerified") is False, "Driver workbook audit cannot claim provider readback")
+    add(errors, audit.get("failures") == [], "Driver workbook audit contains failures")
+
+    contract = audit.get("providerReadbackContract")
+    contract_hash = audit.get("providerReadbackContractSha256")
+    add(errors, isinstance(contract, dict), "Driver workbook audit providerReadbackContract is required")
+    add(
+        errors,
+        isinstance(contract_hash, str) and bool(HEX64_RE.fullmatch(contract_hash)),
+        "Driver workbook audit providerReadbackContractSha256 is invalid",
+    )
+    if isinstance(contract, dict):
+        expected_contract_keys = {
+            "schemaVersion",
+            "artifactKind",
+            "ticker",
+            "runId",
+            "driverWorkbookSha256",
+            "sourceWorkbookSha256",
+            "modelSha256",
+            "tabs",
+            "cells",
+        }
+        add(errors, set(contract) == expected_contract_keys, "Driver provider contract fields differ from the closed contract")
+        add(errors, contract.get("schemaVersion") == DRIVER_PROVIDER_CONTRACT_SCHEMA_VERSION, "Driver provider contract schemaVersion is invalid")
+        add(errors, contract.get("artifactKind") == "driver_sheet", "Driver provider contract artifactKind is invalid")
+        add(errors, contract.get("ticker") == ticker, "Driver provider contract ticker differs")
+        add(errors, contract.get("runId") == manifest.get("runId"), "Driver provider contract runId differs")
+        add(errors, contract.get("driverWorkbookSha256") == workbook_hash, "Driver provider contract workbook hash differs")
+        add(errors, contract.get("sourceWorkbookSha256") == workbook_hash, "Driver provider contract source hash must equal the Driver XLSX hash")
+        add(errors, contract.get("modelSha256") == economic_hash, "Driver provider contract model hash differs")
+        add(errors, contract.get("tabs") == DRIVER_REQUIRED_TABS, "Driver provider contract tab order differs")
+        cells = contract.get("cells")
+        add(errors, isinstance(cells, list) and bool(cells), "Driver provider contract cells must be nonempty")
+        coordinates: list[str] = []
+        semantic_keys: list[str] = []
+        for index, row in enumerate(cells if isinstance(cells, list) else []):
+            add(errors, isinstance(row, dict), f"Driver provider contract cells[{index}] must be an object")
+            if not isinstance(row, dict):
+                continue
+            add(
+                errors,
+                set(row)
+                == {
+                    "sheet",
+                    "address",
+                    "semanticKey",
+                    "formulaPolicy",
+                    "expectedFormula",
+                    "expectedValue",
+                },
+                f"Driver provider contract cells[{index}] fields differ from the closed contract",
+            )
+            sheet = row.get("sheet")
+            address = row.get("address")
+            semantic_key = row.get("semanticKey")
+            add(errors, sheet in DRIVER_REQUIRED_TABS, f"Driver provider contract cells[{index}].sheet is invalid")
+            add(
+                errors,
+                isinstance(address, str) and bool(re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]*", address)),
+                f"Driver provider contract cells[{index}].address is invalid",
+            )
+            add(errors, isinstance(semantic_key, str) and bool(semantic_key), f"Driver provider contract cells[{index}].semanticKey is invalid")
+            policy = row.get("formulaPolicy")
+            add(errors, policy in {"exact", "absent"}, f"Driver provider contract cells[{index}].formulaPolicy is invalid")
+            if policy == "exact":
+                add(
+                    errors,
+                    isinstance(row.get("expectedFormula"), str)
+                    and row.get("expectedFormula", "").startswith("="),
+                    f"Driver provider contract cells[{index}] exact formula is invalid",
+                )
+            if policy == "absent":
+                add(errors, row.get("expectedFormula") is None, f"Driver provider contract cells[{index}] literal cannot carry a formula")
+            if isinstance(sheet, str) and isinstance(address, str):
+                coordinates.append(f"{sheet}!{address}")
+            if isinstance(semantic_key, str):
+                semantic_keys.append(semantic_key)
+        add(errors, len(coordinates) == len(set(coordinates)), "Driver provider contract contains duplicate cells")
+        add(errors, len(semantic_keys) == len(set(semantic_keys)), "Driver provider contract contains duplicate semantic keys")
+        add(
+            errors,
+            DRIVER_CORE_COORDINATES <= set(coordinates),
+            "Driver provider contract omits a required identity or visible-check cell",
+        )
+        add(
+            errors,
+            any(key.startswith("workbook_node:") for key in semantic_keys),
+            "Driver provider contract omits workbook-model nodes",
+        )
+        add(
+            errors,
+            any(key.startswith("scenario_output:") for key in semantic_keys),
+            "Driver provider contract omits scenario outputs",
+        )
+        if isinstance(contract_hash, str) and HEX64_RE.fullmatch(contract_hash):
+            add(errors, driver_contract_sha256(contract) == contract_hash, "Driver provider contract hash does not recalculate")
+
+    if isinstance(audit_ref, dict):
+        add(
+            errors,
+            audit_ref.get("schemaVersion") == DRIVER_WORKBOOK_AUDIT_SCHEMA_VERSION,
+            f"artifacts.{DRIVER_WORKBOOK_AUDIT_ARTIFACT}.schemaVersion is invalid",
+        )
+        add(
+            errors,
+            audit_ref.get("providerReadbackContractSha256") == contract_hash,
+            f"artifacts.{DRIVER_WORKBOOK_AUDIT_ARTIFACT}.providerReadbackContractSha256 differs from audit",
+        )
+        add(errors, audit_ref.get("sha256") == audit_hash, "Driver workbook audit artifact hash differs")
+    return audit
 
 
 def validate_driver_sheet_readback(
@@ -1381,11 +1673,15 @@ def validate_driver_sheet_readback(
     manifest_path: Path,
     artifacts: dict[str, Any],
     canonical_drivers: dict[str, Any],
+    packet_version: str | None,
     site_snapshot: dict[str, Any] | None,
     sites: dict[str, Any],
+    require_site_binding: bool,
     errors: list[str],
+    artifact_paths: dict[str, Path] | None = None,
 ) -> None:
     ticker = str(manifest.get("ticker") or "")
+    resolved_artifact_paths = artifact_paths if artifact_paths is not None else {}
     readback_path = validate_artifact_ref(
         manifest_path,
         ticker,
@@ -1395,6 +1691,7 @@ def validate_driver_sheet_readback(
     )
     if readback_path is None:
         return
+    resolved_artifact_paths[DRIVER_SHEET_ARTIFACT] = readback_path
     try:
         readback = load_json(readback_path)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -1404,8 +1701,30 @@ def validate_driver_sheet_readback(
     spreadsheet_id = readback.get("spreadsheetId")
     spreadsheet_url = readback.get("spreadsheetUrl")
     captured_at = readback.get("capturedAt")
+    enhanced = packet_version_at_least_1_9(packet_version)
+    driver_audit: dict[str, Any] | None = None
+    if enhanced:
+        driver_audit = validate_driver_workbook_delivery_artifacts(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            artifacts=artifacts,
+            canonical_drivers=canonical_drivers,
+            artifact_paths=resolved_artifact_paths,
+            errors=errors,
+        )
     model_sha = canonical_drivers.get("modelSha256")
-    canonical_url = canonical_drivers.get("googleSheetUrl")
+    economic_model_sha = canonical_drivers.get("economicModelSha256")
+    delivery_binding_sha = canonical_drivers.get("deliveryBindingSha256")
+    delivery_binding = (
+        canonical_drivers.get("deliveryBinding")
+        if isinstance(canonical_drivers.get("deliveryBinding"), dict)
+        else {}
+    )
+    canonical_url = (
+        delivery_binding.get("googleSheetUrl")
+        if enhanced
+        else canonical_drivers.get("googleSheetUrl")
+    )
     add(errors, readback.get("ticker") == ticker, "wrong-ticker identity in Driver Sheet readback")
     add(errors, readback.get("runId") == manifest.get("runId"), "Driver Sheet readback runId differs from manifest")
     add(errors, readback.get("nativeGoogleSheet") is True, "Driver Sheet readback must verify a native Google Sheet")
@@ -1435,6 +1754,56 @@ def validate_driver_sheet_readback(
             isinstance(source_workbook_sha, str) and bool(HEX64_RE.fullmatch(source_workbook_sha)),
             "Driver Sheet readback sourceWorkbookSha256 must be 64 lowercase hex characters",
         )
+    if enhanced:
+        add(errors, readback.get("schemaVersion") == "driver-sheet-readback-v2", "V1.9 Driver Sheet readback schemaVersion must be driver-sheet-readback-v2")
+        add(errors, readback.get("provider") == "google_sheets", "V1.9 Driver Sheet readback provider must be google_sheets")
+        add(errors, readback.get("providerAuthenticityProvenByThisTool") is False, "V1.9 Driver Sheet readback must preserve the external-provider trust boundary")
+        add(errors, readback.get("authorizesResearchRunTransitionByItself") is False, "V1.9 Driver Sheet readback may not authorize a ResearchRun transition by itself")
+        add(errors, model_sha == economic_model_sha, "V1.9 Business Drivers modelSha256 must equal economicModelSha256")
+        add(errors, spreadsheet_id == delivery_binding.get("spreadsheetId"), "Driver Sheet readback spreadsheetId differs from canonical deliveryBinding")
+        add(errors, captured_at == delivery_binding.get("verifiedAt"), "Driver Sheet readback capturedAt differs from canonical deliveryBinding")
+        add(errors, readback.get("economicModelSha256") == economic_model_sha, "Driver Sheet readback economicModelSha256 differs from canonical Business Drivers")
+        add(errors, readback.get("deliveryBindingSha256") == delivery_binding_sha, "Driver Sheet readback deliveryBindingSha256 differs from canonical Business Drivers")
+        add(errors, readback.get("responseSha256") == delivery_binding.get("readbackSha256"), "Driver Sheet raw provider response hash differs from canonical deliveryBinding")
+        add(errors, readback.get("readbackSha256") == readback.get("responseSha256"), "Driver Sheet readback wrapper hash differs from its raw provider response hash")
+        add(errors, source_workbook_sha == delivery_binding.get("sourceWorkbookSha256"), "Driver Sheet readback source workbook differs from canonical deliveryBinding")
+        workbook_ref = artifacts.get(DRIVER_WORKBOOK_ARTIFACT)
+        audit_ref = artifacts.get(DRIVER_WORKBOOK_AUDIT_ARTIFACT)
+        workbook_hash = workbook_ref.get("sha256") if isinstance(workbook_ref, dict) else None
+        audit_hash = audit_ref.get("sha256") if isinstance(audit_ref, dict) else None
+        contract_hash = (
+            driver_audit.get("providerReadbackContractSha256")
+            if isinstance(driver_audit, dict)
+            else None
+        )
+        contract = (
+            driver_audit.get("providerReadbackContract")
+            if isinstance(driver_audit, dict)
+            and isinstance(driver_audit.get("providerReadbackContract"), dict)
+            else {}
+        )
+        expected_checked_cells = [
+            f"{row.get('sheet')}!{row.get('address')}"
+            for row in contract.get("cells", [])
+            if isinstance(row, dict)
+        ]
+        add(errors, source_workbook_sha == workbook_hash, "Driver Sheet sourceWorkbookSha256 must equal artifacts.driverWorkbook")
+        add(errors, readback.get("sourceWorkbookSha256Meaning") == "exported_9_tab_driver_xlsx_byte_sha256", "Driver Sheet readback must declare the Driver-XLSX source hash meaning")
+        add(errors, readback.get("driverWorkbookSha256") == workbook_hash, "Driver Sheet readback Driver workbook hash differs from artifact")
+        add(errors, readback.get("driverWorkbookAuditSha256") == audit_hash, "Driver Sheet readback Driver audit hash differs from artifact")
+        add(errors, readback.get("providerReadbackContractSha256") == contract_hash, "Driver Sheet readback provider contract hash differs from audit")
+        add(errors, readback.get("tabOrder") == DRIVER_REQUIRED_TABS, "Driver Sheet readback tab order differs from the exact 9-tab contract")
+        add(errors, readback.get("checkedCells") == expected_checked_cells, "Driver Sheet readback checkedCells differ from the audited provider contract")
+        add(errors, readback.get("trustBoundary") == "external_capture_structural_integrity_only", "Driver Sheet readback trustBoundary is invalid")
+        add(
+            errors,
+            isinstance(readback.get("requestSha256"), str)
+            and bool(HEX64_RE.fullmatch(readback.get("requestSha256", ""))),
+            "Driver Sheet readback requestSha256 is invalid",
+        )
+
+    if not require_site_binding:
+        return
 
     links = site_snapshot.get("links") if isinstance(site_snapshot, dict) and isinstance(site_snapshot.get("links"), dict) else {}
     audit = site_snapshot.get("audit") if isinstance(site_snapshot, dict) and isinstance(site_snapshot.get("audit"), dict) else {}
@@ -1451,6 +1820,10 @@ def validate_driver_sheet_readback(
         add(errors, snapshot_binding.get("url") == spreadsheet_url, "Sites snapshot Driver Sheet URL differs from readback")
         add(errors, snapshot_binding.get("verifiedAt") == captured_at, "Sites snapshot Driver Sheet verifiedAt differs from readback")
         add(errors, snapshot_binding.get("modelSha256") == model_sha, "Sites snapshot Driver Sheet model hash differs from canonical Business Drivers")
+        if enhanced:
+            add(errors, snapshot_binding.get("economicModelSha256") == economic_model_sha, "Sites snapshot Driver Sheet economic model hash differs from canonical Business Drivers")
+            add(errors, snapshot_binding.get("deliveryBindingSha256") == delivery_binding_sha, "Sites snapshot Driver Sheet delivery hash differs from canonical Business Drivers")
+            add(errors, snapshot_binding.get("readbackSha256") == delivery_binding.get("readbackSha256"), "Sites snapshot Driver Sheet provider hash differs from canonical deliveryBinding")
         add(
             errors,
             snapshot_binding.get("sourceWorkbookSha256") == source_workbook_sha,
@@ -1468,6 +1841,10 @@ def validate_driver_sheet_readback(
     add(errors, sites.get("driversSpreadsheetId") == spreadsheet_id, "sites.driversSpreadsheetId differs from Driver Sheet readback")
     add(errors, sites.get("driversSheetUrl") == spreadsheet_url, "sites.driversSheetUrl differs from Driver Sheet readback")
     add(errors, sites.get("driversSheetVerifiedAt") == captured_at, "sites.driversSheetVerifiedAt differs from Driver Sheet readback")
+    if enhanced:
+        add(errors, sites.get("driversEconomicModelSha256") == economic_model_sha, "sites.driversEconomicModelSha256 differs from canonical Business Drivers")
+        add(errors, sites.get("driversDeliveryBindingSha256") == delivery_binding_sha, "sites.driversDeliveryBindingSha256 differs from canonical Business Drivers")
+        add(errors, sites.get("driversReadbackSha256") == delivery_binding.get("readbackSha256"), "sites.driversReadbackSha256 differs from canonical deliveryBinding")
     if "driversSourceWorkbookSha256" in sites or source_workbook_sha is not None:
         add(
             errors,
@@ -1523,10 +1900,36 @@ def validate_sheet_v3(
             valuation_eligibility_sha256=eligibility_sha256,
         )
         add(errors, expected_sentinels is not None and sheet.get("sentinels") == expected_sentinels, "Sheet finance sentinels differ from canonical packet")
+        expected_coverage_cells = (
+            expected_analysis_coverage_cells(canonical)
+            if canonical.get("analysisCoverage") is not None
+            else {}
+        )
+        if expected_coverage_cells:
+            add(
+                errors,
+                sheet.get("analysisCoverageCells") == expected_coverage_cells,
+                "Sheet analysisCoverageCells differ from canonical packet",
+            )
+        else:
+            add(
+                errors,
+                sheet.get("analysisCoverageCells") in (None, {}),
+                "Sheet contains analysisCoverageCells absent from canonical packet",
+            )
     formula_errors = sheet.get("formulaErrors")
     add(errors, isinstance(formula_errors, list) and not formula_errors, "Sheet formula readback contains errors")
     if isinstance(audit, dict):
         add(errors, sheet.get("checks") == audit.get("checks"), "Sheet check readback differs from workbook audit")
+        if (
+            sheet.get("analysisCoverageCells") not in (None, {})
+            or audit.get("analysisCoverageCells") not in (None, {})
+        ):
+            add(
+                errors,
+                sheet.get("analysisCoverageCells") == audit.get("analysisCoverageCells"),
+                "Sheet analysisCoverageCells differ from workbook audit",
+            )
         expected_cells = expected_sheet_formula_cells(audit)
         formula_cells = sheet.get("formulaCells")
         add(errors, isinstance(formula_cells, list) and len(formula_cells) == len(expected_cells), "Sheet formulaCells do not cover every audited formula cell")
@@ -1634,6 +2037,13 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                 or publication.get("mode") in PUBLICATION_MODES,
                 f"publication.mode must be null or one of {sorted(PUBLICATION_MODES)}",
             )
+    release_contract = manifest.get("releaseContractVersion")
+    if "releaseContractVersion" in manifest:
+        add(
+            errors,
+            release_contract == PUBLIC_V2_RELEASE_CONTRACT,
+            f"releaseContractVersion must be {PUBLIC_V2_RELEASE_CONTRACT}",
+        )
     if reached(manifest, "local_built"):
         add(
             errors,
@@ -1817,6 +2227,12 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                     == canonical_ref.get("packetVersion"),
                     "canonical packet packetVersion differs from artifact reference",
                 )
+                if release_contract == PUBLIC_V2_RELEASE_CONTRACT:
+                    add(
+                        errors,
+                        canonical_packet.get("packetVersion") == "1.9",
+                        "public-stock-research-v2 runs require canonical packetVersion 1.9",
+                    )
                 add(errors, canonical_packet.get("runId") == manifest.get("runId"), "canonical packet runId differs from manifest")
                 add(errors, canonical_packet.get("ticker") == ticker, "canonical packet ticker differs from manifest")
                 add(
@@ -1855,6 +2271,7 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
             artifact_paths=artifact_paths,
             errors=errors,
             publication_mode=publication_mode,
+            canonical=canonical_packet,
         )
         validate_decision(manifest, source_by_id, claim_by_id, bridge_by_id, errors)
         validate_market_anchors(manifest, errors)
@@ -1862,6 +2279,31 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
         add(errors, isinstance(facts, dict), "crossArtifactFacts must be an object")
         if isinstance(facts, dict):
             add(errors, facts.get("canonical") == manifest.get("decision"), "canonical cross-artifact facts differ from decision")
+
+        canonical_drivers = (
+            canonical_packet.get("businessDrivers")
+            if isinstance(canonical_packet, dict)
+            and isinstance(canonical_packet.get("businessDrivers"), dict)
+            else None
+        )
+        if (
+            isinstance(canonical_drivers, dict)
+            and canonical_drivers.get("modelVersion") == "business-drivers-v2"
+            and ("releaseKind" in manifest or packet_version_at_least_1_9(canonical_packet.get("packetVersion")))
+        ):
+            validate_driver_sheet_readback(
+                manifest=manifest,
+                manifest_path=manifest_path,
+                artifacts=artifacts,
+                canonical_drivers=canonical_drivers,
+                packet_version=canonical_packet.get("packetVersion"),
+                site_snapshot=None,
+                sites={},
+                require_site_binding=False,
+                errors=errors,
+                artifact_paths=artifact_paths,
+            )
+
         validate_privacy(artifact_paths, errors)
 
     if reached(manifest, "sheet_verified"):
@@ -1896,6 +2338,7 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                 artifacts=artifacts,
                 path=site_path,
                 errors=errors,
+                canonical=canonical_packet,
             )
         add(errors, isinstance(sites, dict), "sites must be an object")
         if isinstance(sites, dict):
@@ -1921,6 +2364,12 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                 )
             for field in ["private", "ownerOnly", "investmentView", "rootRegistryVerified", "localValidationPassed"]:
                 add(errors, sites.get(field) is True, f"sites.{field} must be true")
+            packet_1_9_views = (
+                isinstance(canonical_packet, dict)
+                and packet_version_at_least_1_9(
+                    canonical_packet.get("packetVersion")
+                )
+            )
             integrated_views = (
                 isinstance(canonical_packet, dict)
                 and all(
@@ -1928,7 +2377,41 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                     for field in ["executiveSummary", "gtmMarket", "leadershipExecution"]
                 )
             )
-            if integrated_views:
+            if packet_1_9_views:
+                # In packet 1.9 these flags describe navigable reader
+                # surfaces. GTM and Leadership remain navigable as explicit
+                # coverage-gap pages even when their rich canonical objects
+                # are legitimately absent.
+                integrated_routes = {
+                    "summaryRoute": f"/research/{ticker}",
+                    "contextRoute": f"/research/{ticker}?view=context",
+                    "gtmRoute": f"/research/{ticker}?view=gtm",
+                    "leadershipRoute": f"/research/{ticker}?view=leadership",
+                }
+                for field in [
+                    "summaryDefault",
+                    "summaryView",
+                    "contextView",
+                    "gtmView",
+                    "leadershipView",
+                ]:
+                    add(
+                        errors,
+                        sites.get(field) is True,
+                        f"sites.{field} must be true for a packet 1.9 release",
+                    )
+                for field, expected_route in integrated_routes.items():
+                    add(
+                        errors,
+                        sites.get(field) == expected_route,
+                        f"sites.{field} is incorrect",
+                    )
+                add(
+                    errors,
+                    "contextDefault" not in sites,
+                    "sites.contextDefault is forbidden for a packet 1.9 summary-default release",
+                )
+            elif integrated_views:
                 integrated_routes = {
                     "summaryRoute": f"/research/{ticker}",
                     "contextRoute": f"/research/{ticker}?view=context",
@@ -1960,7 +2443,27 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                 if isinstance(site_snapshot, dict)
                 else None
             )
-            drivers_declared = any(field in sites for field in drivers_fields) or "businessDrivers" in (site_snapshot or {})
+            canonical_drivers = (
+                canonical_packet.get("businessDrivers")
+                if isinstance(canonical_packet, dict)
+                else None
+            )
+            site_drivers_declared = (
+                any(field in sites for field in drivers_fields)
+                or "businessDrivers" in (site_snapshot or {})
+            )
+            # Packet 1.9 makes the canonical packet authoritative. A Site may
+            # neither omit a canonical Driver model nor invent one when the
+            # canonical packet intentionally records a coverage gap.
+            if packet_1_9_views:
+                drivers_declared = isinstance(canonical_drivers, dict)
+                add(
+                    errors,
+                    site_drivers_declared == drivers_declared,
+                    "Sites Business Drivers presence differs from the canonical packet",
+                )
+            else:
+                drivers_declared = site_drivers_declared
             if drivers_declared:
                 for field in drivers_fields:
                     add(errors, field in sites, f"sites.{field} is required when the Business Drivers view is declared")
@@ -1986,11 +2489,6 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                     errors,
                     drivers_integration in DRIVER_INTEGRATION_STATUSES,
                     "sites.driversDecisionIntegration is invalid",
-                )
-                canonical_drivers = (
-                    canonical_packet.get("businessDrivers")
-                    if isinstance(canonical_packet, dict)
-                    else None
                 )
                 add(
                     errors,
@@ -2065,8 +2563,14 @@ def validate_manifest(manifest: dict[str, Any], manifest_path: Path, require_com
                         manifest_path=manifest_path,
                         artifacts=artifacts,
                         canonical_drivers=canonical_drivers,
+                        packet_version=(
+                            canonical_packet.get("packetVersion")
+                            if isinstance(canonical_packet, dict)
+                            else None
+                        ),
                         site_snapshot=site_snapshot,
                         sites=sites,
+                        require_site_binding=True,
                         errors=errors,
                     )
             applied_ids = sorted(
@@ -2108,6 +2612,7 @@ def new_manifest(args: argparse.Namespace) -> dict[str, Any]:
         "company": args.company,
         "prompt": args.prompt,
         "mode": args.mode,
+        "releaseContractVersion": PUBLIC_V2_RELEASE_CONTRACT,
         "publication": {"mode": None},
         "releaseKind": "initial",
         "lineage": None,

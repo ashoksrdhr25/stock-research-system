@@ -23,6 +23,19 @@ const SHEET_ORDER = [
   "Checks",
 ];
 
+const ANALYSIS_COVERAGE_FAMILIES = [
+  "financials",
+  "earnings_catalysts",
+  "balance_sheet",
+  "market_landscape",
+  "competition",
+  "game_theory",
+  "social_customer_evidence",
+  "business_drivers",
+  "gtm",
+  "leadership",
+];
+
 function indexedPreviewName(sheetName) {
   const sheetIndex = SHEET_ORDER.indexOf(sheetName);
   if (sheetIndex === -1) {
@@ -460,11 +473,44 @@ function contextBridgeLayout(data = {}) {
 function workbookLayout(data = {}) {
   const sourceRows = sourceRowsFromData(data).length;
   const sourceCapacity = Math.max(20, sourceRows);
+  const sourceEndRow = 4 + sourceCapacity;
+  const hasAnalysisCoverage = data?.analysisCoverage && typeof data.analysisCoverage === "object";
+  const coverageSectionRow = sourceEndRow + 2;
+  const coverageHeaderRow = coverageSectionRow + 1;
+  const coverageFirstRow = coverageHeaderRow + 1;
+  const coverageEndRow = hasAnalysisCoverage
+    ? coverageFirstRow + ANALYSIS_COVERAGE_FAMILIES.length - 1
+    : sourceEndRow;
   return {
     sourceCapacity,
-    sourceEndRow: 4 + sourceCapacity,
+    sourceEndRow,
+    hasAnalysisCoverage,
+    coverageSectionRow,
+    coverageHeaderRow,
+    coverageFirstRow,
+    coverageEndRow,
     context: contextBridgeLayout(data),
   };
+}
+
+function analysisCoverageRows(data = {}) {
+  const coverage = data?.analysisCoverage;
+  if (!coverage || typeof coverage !== "object" || Array.isArray(coverage)) return [];
+  return ANALYSIS_COVERAGE_FAMILIES.map((family) => {
+    const item = coverage[family];
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`analysisCoverage.${family} must be an object.`);
+    }
+    return [
+      family,
+      item.status,
+      item.materiality,
+      item.rationale,
+      joinedIds(item.sourceIds),
+      joinedIds(item.knownOmissions),
+      item.readerImplication,
+    ].map(cellValue);
+  });
 }
 
 function sourceRowsFromData(data) {
@@ -1567,9 +1613,10 @@ function addDecision(workbook, args, data = {}) {
   sheet.getRange("C:C").format.wrapText = true;
 }
 
-function addSourcesAudit(workbook, rowCapacity = 20) {
+function addSourcesAudit(workbook, layout, data = {}) {
   const sheet = getSheet(workbook, "Sources & Audit");
-  const lastRow = 4 + rowCapacity;
+  const rowCapacity = layout.sourceCapacity;
+  const lastRow = layout.sourceEndRow;
   title(sheet, "Sources & Audit", "Primary-source audit trail. Use compact Source IDs in model tabs.", 9);
   writeTable(sheet, 4, 1, [
     "source_id", "as_of_date", "source_type", "source_name", "url_or_path", "filing_period", "items_supported", "confidence", "notes",
@@ -1579,6 +1626,14 @@ function addSourcesAudit(workbook, rowCapacity = 20) {
   setWidths(sheet, [100, 110, 120, 210, 420, 120, 300, 110, 300]);
   sheet.getRange("E:E").format.wrapText = true;
   sheet.getRange("G:I").format.wrapText = true;
+  const coverageRows = analysisCoverageRows(data);
+  if (coverageRows.length) {
+    section(sheet, layout.coverageSectionRow, "Analysis Coverage Ledger", 9);
+    writeTable(sheet, layout.coverageHeaderRow, 1, [
+      "family", "status", "materiality", "rationale", "source_ids", "known_omissions", "reader_implication",
+    ], coverageRows);
+    sheet.getRange(`A${layout.coverageHeaderRow}:G${layout.coverageEndRow}`).format.wrapText = true;
+  }
   sheet.freezePanes.freezeRows(4);
 }
 
@@ -2586,14 +2641,14 @@ async function main() {
   addGameTheory(workbook);
   addValuationModel(workbook, args, researchData);
   addDecision(workbook, args, researchData);
-  addSourcesAudit(workbook, layout.sourceCapacity);
+  addSourcesAudit(workbook, layout, researchData);
   addChecks(workbook, researchData);
 
   if (args.researchDataPath) {
     populateResearchData(workbook, researchData, layout);
   }
   applyReadableTextDefaults(workbook, {
-    sourceEndRow: layout.sourceEndRow,
+    sourceEndRow: layout.coverageEndRow,
     contextEndRow: layout.context.contextEndRow,
   });
 

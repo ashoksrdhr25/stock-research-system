@@ -12,8 +12,11 @@ second decision layer:
   deterministic ``decision`` object. It may not carry duplicate decision prose
   or values.
 
-Older packets remain valid. A packet that opts into the extension must provide
-all three views, and packet version 1.5+ requires them.
+Older packets remain valid. Through packet version 1.8, a packet that opts into
+the extension must provide all three views and packet version 1.5+ requires
+them. Packet version 1.9 keeps Executive Summary mandatory while allowing a
+GTM or Leadership surface to be omitted only when its explicit coverage
+disposition permits that omission.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ GTM_VERSION = "gtm-market-v1"
 LEADERSHIP_VERSION = "leadership-execution-v1"
 EXECUTIVE_SUMMARY_VERSION = "executive-summary-v1"
 RESEARCH_ONLY_EXECUTIVE_SUMMARY_VERSION = "executive-summary-v2"
+SPARSE_VIEW_PACKET_VERSION = (1, 9, 0)
+POPULATED_COVERAGE_STATUSES = {"complete", "partial_with_explicit_gaps"}
 ALLOWED_DATA_QUALITY = {"complete", "partial", "blocked"}
 ALLOWED_CHECK_STATUS = {"OK"}
 ALLOWED_ROLE_DATE_BASES = {"effective", "announcement", "public_verification"}
@@ -520,11 +525,24 @@ def _validate_executive_summary(
         raise IntegratedViewsError(
             "executiveSummary.businessTakeawayIds must not be empty when Business Drivers takeaways exist"
         )
-    gtm_refs = _unique_strings(summary.get("gtmTakeawayIds"), "executiveSummary.gtmTakeawayIds")
+    gtm_refs = _unique_strings(
+        summary.get("gtmTakeawayIds"),
+        "executiveSummary.gtmTakeawayIds",
+        allow_empty=not gtm_takeaway_ids,
+    )
+    if gtm_takeaway_ids and not gtm_refs:
+        raise IntegratedViewsError(
+            "executiveSummary.gtmTakeawayIds must not be empty when the GTM surface exists"
+        )
     leadership_refs = _unique_strings(
         summary.get("leadershipChallengeIds"),
         "executiveSummary.leadershipChallengeIds",
+        allow_empty=not leadership_challenge_ids,
     )
+    if leadership_challenge_ids and not leadership_refs:
+        raise IntegratedViewsError(
+            "executiveSummary.leadershipChallengeIds must not be empty when the Leadership surface exists"
+        )
     for label, values in (
         ("contextClaimIds", context_refs),
         ("businessTakeawayIds", business_refs),
@@ -555,7 +573,16 @@ def _validate_executive_summary(
         leadership_challenge_ids,
         "executiveSummary.leadershipChallengeIds",
     )
-    watches = _array(summary.get("watchReferences"), "executiveSummary.watchReferences")
+    monitoring_exists = bool(
+        business_monitoring_ids
+        or gtm_monitoring_ids
+        or leadership_monitoring_ids
+    )
+    watches = _array(
+        summary.get("watchReferences"),
+        "executiveSummary.watchReferences",
+        allow_empty=not monitoring_exists,
+    )
     if len(watches) > 3:
         raise IntegratedViewsError(
             "executiveSummary.watchReferences exceeds the three-item summary limit"
@@ -590,6 +617,30 @@ def _validate_executive_summary(
         seen.add(key)
 
 
+def _sparse_view_presence_errors(packet: dict[str, Any]) -> list[str]:
+    """Reconcile packet-1.9 view presence to its explicit coverage ledger."""
+
+    errors: list[str] = []
+    coverage = packet.get("analysisCoverage")
+    if not isinstance(coverage, dict):
+        return ["packetVersion 1.9+ connected views require analysisCoverage"]
+    if not isinstance(packet.get("executiveSummary"), dict):
+        errors.append("packetVersion 1.9+ requires executiveSummary")
+    for family, field in (("gtm", "gtmMarket"), ("leadership", "leadershipExecution")):
+        disposition = coverage.get(family)
+        status = disposition.get("status") if isinstance(disposition, dict) else None
+        present = isinstance(packet.get(field), dict)
+        if status in POPULATED_COVERAGE_STATUSES and not present:
+            errors.append(
+                f"analysisCoverage.{family}.status {status} requires {field}"
+            )
+        elif status == "not_applicable" and present:
+            errors.append(
+                f"analysisCoverage.{family}.status not_applicable requires {field} to be absent"
+            )
+    return errors
+
+
 def normalize_integrated_views(packet: dict[str, Any]) -> dict[str, Any]:
     """Return normalized connected views or an empty dict for a legacy packet."""
 
@@ -600,22 +651,29 @@ def normalize_integrated_views(packet: dict[str, Any]) -> dict[str, Any]:
         in {EXECUTIVE_SUMMARY_VERSION, RESEARCH_ONLY_EXECUTIVE_SUMMARY_VERSION}
     )
     opted_in = bool(packet.get("gtmMarket") or packet.get("leadershipExecution") or versioned_summary)
-    required = _version_tuple(packet.get("packetVersion")) >= (1, 5, 0)
+    packet_version = _version_tuple(packet.get("packetVersion"))
+    sparse = packet_version >= SPARSE_VIEW_PACKET_VERSION
+    required = packet_version >= (1, 5, 0)
     if not opted_in and not required:
         return {}
-    missing = [
-        field
-        for field in ("gtmMarket", "leadershipExecution", "executiveSummary")
-        if not isinstance(packet.get(field), dict)
-    ]
-    if missing:
-        raise IntegratedViewsError(
-            f"connected investor views are all-or-none; missing {missing}"
-        )
+    if sparse:
+        presence_errors = _sparse_view_presence_errors(packet)
+        if presence_errors:
+            raise IntegratedViewsError("; ".join(presence_errors))
+    else:
+        missing = [
+            field
+            for field in ("gtmMarket", "leadershipExecution", "executiveSummary")
+            if not isinstance(packet.get(field), dict)
+        ]
+        if missing:
+            raise IntegratedViewsError(
+                f"connected investor views are all-or-none; missing {missing}"
+            )
     out = {
-        "gtmMarket": copy.deepcopy(packet["gtmMarket"]),
-        "leadershipExecution": copy.deepcopy(packet["leadershipExecution"]),
-        "executiveSummary": copy.deepcopy(packet["executiveSummary"]),
+        field: copy.deepcopy(packet[field])
+        for field in ("gtmMarket", "leadershipExecution", "executiveSummary")
+        if isinstance(packet.get(field), dict)
     }
     validation_packet = copy.deepcopy(packet)
     validation_packet.update(out)
@@ -638,14 +696,21 @@ def validate_integrated_views(packet: dict[str, Any]) -> list[str]:
             in {EXECUTIVE_SUMMARY_VERSION, RESEARCH_ONLY_EXECUTIVE_SUMMARY_VERSION}
         )
         opted_in = bool(packet.get("gtmMarket") or packet.get("leadershipExecution") or versioned_summary)
-        required = _version_tuple(packet.get("packetVersion")) >= (1, 5, 0)
+        packet_version = _version_tuple(packet.get("packetVersion"))
+        sparse = packet_version >= SPARSE_VIEW_PACKET_VERSION
+        required = packet_version >= (1, 5, 0)
         if not opted_in and not required:
             return []
-        for field in ("gtmMarket", "leadershipExecution", "executiveSummary"):
-            if not isinstance(packet.get(field), dict):
-                raise IntegratedViewsError(
-                    f"connected investor views are all-or-none; {field} is missing"
-                )
+        if sparse:
+            presence_errors = _sparse_view_presence_errors(packet)
+            if presence_errors:
+                raise IntegratedViewsError("; ".join(presence_errors))
+        else:
+            for field in ("gtmMarket", "leadershipExecution", "executiveSummary"):
+                if not isinstance(packet.get(field), dict):
+                    raise IntegratedViewsError(
+                        f"connected investor views are all-or-none; {field} is missing"
+                    )
         research_date = _iso_date(packet.get("researchDate"), "researchDate")
         source_ids = {
             row.get("id")
@@ -666,23 +731,33 @@ def validate_integrated_views(packet: dict[str, Any]) -> list[str]:
         driver_ids = _business_ids(business_drivers, "drivers")
         business_takeaway_ids = _business_ids(business_drivers, "integratedTakeaways")
         business_monitoring_ids = _business_ids(business_drivers, "monitoring")
-        gtm_ids = _validate_gtm(
-            packet["gtmMarket"],
-            research_date=research_date,
-            source_ids=source_ids,
-            claim_ids=claim_ids,
-            bridge_ids=bridge_ids,
-            driver_ids=driver_ids,
-        )
-        leadership_ids = _validate_leadership(
-            packet["leadershipExecution"],
-            research_date=research_date,
-            source_ids=source_ids,
-            claim_ids=claim_ids,
-            bridge_ids=bridge_ids,
-            driver_ids=driver_ids,
-            gtm_takeaway_ids=gtm_ids["takeawayIds"],
-        )
+        gtm_ids = {
+            "takeawayIds": set(),
+            "monitoringIds": set(),
+        }
+        if isinstance(packet.get("gtmMarket"), dict):
+            gtm_ids = _validate_gtm(
+                packet["gtmMarket"],
+                research_date=research_date,
+                source_ids=source_ids,
+                claim_ids=claim_ids,
+                bridge_ids=bridge_ids,
+                driver_ids=driver_ids,
+            )
+        leadership_ids = {
+            "challengeIds": set(),
+            "monitoringIds": set(),
+        }
+        if isinstance(packet.get("leadershipExecution"), dict):
+            leadership_ids = _validate_leadership(
+                packet["leadershipExecution"],
+                research_date=research_date,
+                source_ids=source_ids,
+                claim_ids=claim_ids,
+                bridge_ids=bridge_ids,
+                driver_ids=driver_ids,
+                gtm_takeaway_ids=gtm_ids["takeawayIds"],
+            )
         _validate_executive_summary(
             packet["executiveSummary"],
             publication_mode=(

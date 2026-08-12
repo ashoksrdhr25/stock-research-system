@@ -4,13 +4,30 @@ This guide gets a new Codex workspace from clone to its first full ticker run.
 The setup has three independent parts: the local skill, Google Sheets access,
 and Sites access. A Git clone supplies only the first part.
 
-## 1. Install the stable package
+## 1. Choose the release channel
+
+Published tag `v1.0.0` remains the stable production default. This public-v2
+branch is an unqualified release candidate with no production authority until
+rubric canaries and live end-to-end runs pass. See the machine-readable
+[`release-status.json`](../config/release-status.json).
+
+Install stable v1.0.0 for production:
 
 ```bash
-git clone https://github.com/ashoksrdhr25/stock-research-system.git
+git clone --branch v1.0.0 \
+  https://github.com/ashoksrdhr25/stock-research-system.git
 cd stock-research-system
 python3 scripts/validate-package.py --json
 ./scripts/install-skill.sh
+./scripts/test-package.sh
+```
+
+On a public-v2 candidate checkout, the unflagged installer refuses. Install
+the candidate only for explicitly authorized canary evaluation:
+
+```bash
+python3 scripts/validate-package.py --json
+./scripts/install-skill.sh --release-candidate
 ./scripts/test-package.sh
 ```
 
@@ -18,8 +35,8 @@ Open this cloned directory as the Codex workspace. Codex will read the generic
 root `AGENTS.md` adapter; opening only `site/` or another parent directory does
 not provide the same project contract.
 
-The installer installs the stable `stock-research-system` skill and its bundled
-`build-company-context` and `no-ai-slop` companion skills. It refuses
+Both release channels install `stock-research-system` plus the bundled
+`build-company-context` and `no-ai-slop` companion skills. Neither installs
 `experimental/`. Existing installations are not overwritten: review the
 current copies, then use `--replace`, which moves every existing destination to
 a timestamped backup. For a custom location, `--destination PATH` names the
@@ -28,6 +45,11 @@ a timestamped backup. For a custom location, `--destination PATH` names the
 The public-equity workflow and Google Drive/Sheets and Sites integrations are
 external Codex capabilities or connectors. Confirm that they are available in
 your Codex environment; this repository cannot install or authorize them.
+
+The repository is currently a framework/reference implementation, not a
+standalone one-command research service. Its local coordinator tracks and
+validates work; authenticated external capabilities still gather evidence,
+create/read back native Sheets, and deploy/verify Sites.
 
 Restart Codex or open a fresh task if needed so the installed skill appears as
 `$stock-research-system`.
@@ -65,6 +87,8 @@ After Sites has initialized your project, copy the privacy-safe example:
 ```bash
 cp config/stock-research-delivery.example.json \
   config/stock-research-delivery.json
+cp config/stock-research-capabilities.example.json \
+  config/stock-research-capabilities.json
 ```
 
 The local file is ignored by Git. Ask Codex to add the Sites project identity
@@ -79,6 +103,38 @@ required whenever Business Drivers V2 exists.
 
 If the local configuration is absent or still uninitialized, the workspace
 adapter tells Codex to finish setup before starting ticker research.
+
+Record only capabilities actually available in the current environment, then
+run the non-mutating preflight:
+
+```bash
+python3 skill/scripts/research_workflow.py doctor --allow-release-candidate
+```
+
+On the candidate, plain `doctor` remains red by design. The explicit flag
+moves only the release-qualification gate to warnings. All missing local,
+research, Google, and Sites capabilities remain blockers. It grants no
+production authority.
+
+See [local orchestration](LOCAL_ORCHESTRATION.md) for start/status/resume,
+fragment assembly, Driver-model building, provider-envelope verification, and
+the separate package/workspace/release validation modes.
+
+When starting a public-v2 canary through the coordinator, repeat the explicit
+authorization on `start`:
+
+```bash
+python3 skill/scripts/research_workflow.py start \
+  --allow-release-candidate \
+  --ticker MSFT \
+  --company "Microsoft Corporation" \
+  --prompt "Run the full stock-research system for NASDAQ:MSFT" \
+  --model MODEL_NAME \
+  --reasoning-effort REASONING_EFFORT \
+  --analysis-date YYYY-MM-DD \
+  --research-as-of YYYY-MM-DD \
+  --market-data-as-of YYYY-MM-DD
+```
 
 ## 4. Invoke the skill explicitly
 

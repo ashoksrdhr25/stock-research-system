@@ -53,6 +53,10 @@ from integrated_views import (
     normalize_integrated_views,
     validate_integrated_views,
 )
+from analysis_coverage import (
+    COVERAGE_KEYS,
+    validate_analysis_coverage,
+)
 
 
 SCHEMA_VERSION = "canonical-research-packet-v1"
@@ -61,6 +65,7 @@ VALUATION_ELIGIBILITY_SCHEMA_VERSION = "valuation-eligibility-v1"
 VALUATION_POLICY_SET_VERSION = "valuation-policy-set-v1"
 PUBLICATION_MODES = {"valued", "research_only"}
 RESEARCH_ONLY_PACKET_VERSION = (1, 6, 0)
+ANALYSIS_COVERAGE_PACKET_VERSION = (1, 9, 0)
 VALUATION_POLICY_ATTEMPTS = {
     "ordinary_reported_trend": "source-anchored-relative-equity-operating-income-18m-v3",
     "ordinary_source_forward": "source-anchored-relative-equity-operating-income-18m-v3",
@@ -72,6 +77,7 @@ VALUATION_INELIGIBILITY_REASON_CODES = {
     "forward_anchor_not_source_supported",
     "incomplete_issuer_adjusted_reconciliation",
     "nonpositive_issuer_adjusted_operating_income",
+    "reported_operating_margin_above_policy_maximum",
 }
 RESEARCH_ONLY_VALUATION_FIELDS = {
     "status",
@@ -2412,6 +2418,88 @@ def _normalize_decision(
     return decision
 
 
+def _coverage_text(value: Any, path: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise CanonicalPacketError(f"{path} must be a nonblank string")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _normalize_analysis_coverage(
+    raw_coverage: Any,
+    *,
+    packet_version: str,
+) -> dict[str, Any] | None:
+    """Normalize the V1.9 completeness ledger without inventing dispositions."""
+
+    if raw_coverage is None:
+        if _version_tuple(packet_version) >= ANALYSIS_COVERAGE_PACKET_VERSION:
+            raise CanonicalPacketError(
+                "analysisCoverage is required for packetVersion 1.9+"
+            )
+        return None
+    coverage = copy.deepcopy(_object(raw_coverage, "analysisCoverage"))
+    expected_families = set(COVERAGE_KEYS)
+    if set(coverage) != expected_families:
+        raise CanonicalPacketError(
+            "analysisCoverage must contain exactly the required families; "
+            f"missing={sorted(expected_families - set(coverage))}, "
+            f"extra={sorted(set(coverage) - expected_families)}"
+        )
+    normalized: dict[str, Any] = {}
+    expected_fields = {
+        "status",
+        "materiality",
+        "rationale",
+        "sourceIds",
+        "knownOmissions",
+        "readerImplication",
+    }
+    for family in COVERAGE_KEYS:
+        path = f"analysisCoverage.{family}"
+        value = copy.deepcopy(_object(coverage.get(family), path))
+        if set(value) != expected_fields:
+            raise CanonicalPacketError(
+                f"{path} must contain exactly {sorted(expected_fields)}; "
+                f"missing={sorted(expected_fields - set(value))}, "
+                f"extra={sorted(set(value) - expected_fields)}"
+            )
+        source_ids = _array(value.get("sourceIds"), f"{path}.sourceIds")
+        normalized_source_ids: list[str] = []
+        for index, source_id in enumerate(source_ids):
+            normalized_source_ids.append(
+                _coverage_text(source_id, f"{path}.sourceIds[{index}]")
+            )
+        if len(normalized_source_ids) != len(set(normalized_source_ids)):
+            raise CanonicalPacketError(f"{path}.sourceIds contains duplicates")
+        omissions = _array(value.get("knownOmissions"), f"{path}.knownOmissions")
+        normalized_omissions: list[str] = []
+        omission_keys: set[str] = set()
+        for index, omission in enumerate(omissions):
+            normalized_omission = _coverage_text(
+                omission, f"{path}.knownOmissions[{index}]"
+            )
+            omission_key = normalized_omission.casefold()
+            if omission_key in omission_keys:
+                raise CanonicalPacketError(
+                    f"{path}.knownOmissions contains normalized duplicates"
+                )
+            omission_keys.add(omission_key)
+            normalized_omissions.append(normalized_omission)
+        normalized[family] = {
+            "status": value.get("status"),
+            "materiality": value.get("materiality"),
+            "rationale": _coverage_text(value.get("rationale"), f"{path}.rationale"),
+            "sourceIds": sorted(normalized_source_ids),
+            "knownOmissions": sorted(
+                normalized_omissions, key=lambda item: item.casefold()
+            ),
+            "readerImplication": _coverage_text(
+                value.get("readerImplication"), f"{path}.readerImplication"
+            ),
+        }
+    return normalized
+
+
 def normalize_canonical_packet(
     packet: dict[str, Any],
     *,
@@ -2674,13 +2762,24 @@ def normalize_canonical_packet(
                 valuation_model=out["valuationModel"],
                 decision=out["decision"],
                 research_date=out["researchDate"],
+                packet_version=out["packetVersion"],
             )
         except BusinessDriversError as exc:
             raise CanonicalPacketError(str(exc)) from exc
+    analysis_coverage = _normalize_analysis_coverage(
+        raw.get("analysisCoverage"), packet_version=out["packetVersion"]
+    )
+    if analysis_coverage is None:
+        out.pop("analysisCoverage", None)
+    else:
+        out["analysisCoverage"] = analysis_coverage
     try:
         out.update(normalize_integrated_views(out))
     except IntegratedViewsError as exc:
         raise CanonicalPacketError(str(exc)) from exc
+    coverage_errors = validate_analysis_coverage(out)
+    if coverage_errors:
+        raise CanonicalPacketError("; ".join(coverage_errors))
     return out
 
 
@@ -2729,6 +2828,7 @@ def validate_canonical_packet(packet: dict[str, Any]) -> list[str]:
             "research_only requires packetVersion 1.6+",
         )
     add(packet.get("dataQuality") in ALLOWED_DATA_QUALITY, "dataQuality is invalid")
+    errors.extend(validate_analysis_coverage(packet))
     try:
         research_date = date.fromisoformat(str(packet.get("researchDate")))
         market_date = date.fromisoformat(str(packet.get("marketDataDate")))
@@ -3123,6 +3223,7 @@ def validate_canonical_packet(packet: dict[str, Any]) -> list[str]:
                         valuation_model=valuation,
                         decision=decision,
                         research_date=packet.get("researchDate"),
+                        packet_version=packet.get("packetVersion"),
                     )
                 )
         errors.extend(validate_integrated_views(packet))
@@ -3390,6 +3491,7 @@ def validate_canonical_packet(packet: dict[str, Any]) -> list[str]:
                     valuation_model=valuation,
                     decision=decision,
                     research_date=packet.get("researchDate"),
+                    packet_version=packet.get("packetVersion"),
                 )
             )
     errors.extend(validate_integrated_views(packet))

@@ -52,6 +52,28 @@ CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 FULL_PRECISION_TOLERANCE = 1e-12
 CHECK_TOLERANCE = 1e-9
 
+ANALYSIS_COVERAGE_FAMILIES = (
+    "financials",
+    "earnings_catalysts",
+    "balance_sheet",
+    "market_landscape",
+    "competition",
+    "game_theory",
+    "social_customer_evidence",
+    "business_drivers",
+    "gtm",
+    "leadership",
+)
+ANALYSIS_COVERAGE_HEADERS = (
+    "family",
+    "status",
+    "materiality",
+    "rationale",
+    "source_ids",
+    "known_omissions",
+    "reader_implication",
+)
+
 RESEARCH_ONLY_VALUATION_FIELDS = {
     "status",
     "currentPrice",
@@ -78,6 +100,51 @@ RESEARCH_ONLY_OPTIONAL_DECISION_FIELDS = {
     "primaryDownside",
     "nextReview",
 }
+
+
+def expected_analysis_coverage_cells(canonical: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the exact physical coverage ledger required in the main workbook."""
+
+    coverage = canonical.get("analysisCoverage")
+    if coverage is None:
+        return {}
+    if not isinstance(coverage, Mapping):
+        raise ValueError("canonical.analysisCoverage must be an object")
+    if set(coverage) != set(ANALYSIS_COVERAGE_FAMILIES):
+        raise ValueError("canonical.analysisCoverage must contain the exact ten-family ledger")
+    sources = canonical.get("sources")
+    if isinstance(sources, list):
+        source_count = len(sources)
+    elif isinstance(sources, Mapping) and isinstance(sources.get("rows"), list):
+        source_count = len(sources["rows"])
+    else:
+        source_count = 0
+    source_capacity = max(20, source_count)
+    section_row = 4 + source_capacity + 2
+    header_row = section_row + 1
+    first_row = header_row + 1
+    result: dict[str, Any] = {
+        f"Sources & Audit!A{section_row}": "Analysis Coverage Ledger",
+    }
+    for index, header in enumerate(ANALYSIS_COVERAGE_HEADERS):
+        result[f"Sources & Audit!{chr(ord('A') + index)}{header_row}"] = header
+    for offset, family in enumerate(ANALYSIS_COVERAGE_FAMILIES):
+        item = coverage.get(family)
+        if not isinstance(item, Mapping):
+            raise ValueError(f"canonical.analysisCoverage.{family} must be an object")
+        row = first_row + offset
+        values = (
+            family,
+            item.get("status"),
+            item.get("materiality"),
+            item.get("rationale"),
+            ", ".join(str(value).strip() for value in item.get("sourceIds", [])),
+            ", ".join(str(value).strip() for value in item.get("knownOmissions", [])),
+            item.get("readerImplication"),
+        )
+        for index, value in enumerate(values):
+            result[f"Sources & Audit!{chr(ord('A') + index)}{row}"] = value
+    return result
 
 
 SCENARIO_CELLS = {
@@ -995,6 +1062,7 @@ def audit_workbook(workbook_path: str | Path, canonical: Mapping[str, Any]) -> d
     technical_report: list[dict[str, Any]] = []
     earnings_report: list[dict[str, Any]] = []
     instrument_report: dict[str, Any] = {}
+    analysis_coverage_cells: dict[str, Any] = {}
 
     def add(code: str, condition: bool, message: str, path: str) -> None:
         if not condition:
@@ -1056,6 +1124,7 @@ def audit_workbook(workbook_path: str | Path, canonical: Mapping[str, Any]) -> d
                         f"canonical.valuationModel.reportedAnchors.{anchor_field} differs from latest financial history"
                     )
         earnings_rows, catalyst_rows = _canonical_earnings(canonical)
+        expected_coverage_cells = expected_analysis_coverage_cells(canonical)
         blank_derived_formula_cells: set[str] = set()
         financial_values = financial_history["valuesByMetric"]
         derived_financial_values = _derived_financial_values(financial_values)
@@ -1101,6 +1170,7 @@ def audit_workbook(workbook_path: str | Path, canonical: Mapping[str, Any]) -> d
             "technicalSentinelCells": [],
             "earningsRows": [],
             "instrumentSentinel": {},
+            "analysisCoverageCells": {},
             "failures": [_failure("canonical_contract_invalid", str(exc), "canonical")],
         }
 
@@ -1108,6 +1178,19 @@ def audit_workbook(workbook_path: str | Path, canonical: Mapping[str, Any]) -> d
     try:
         reader = XlsxReader(workbook_path)
         add("workbook_tab_order", list(reader.sheet_paths) == REQUIRED_TABS, "workbook tabs differ from exact 14-tab order", "workbook.tabs")
+
+        for location, expected in expected_coverage_cells.items():
+            sheet_name, ref = location.split("!", 1)
+            cell = reader.cell(sheet_name, ref)
+            actual = cell.value if cell is not None else None
+            add(
+                "workbook_analysis_coverage_cell_mismatch",
+                cell is not None and actual == expected,
+                f"analysis coverage cell differs from canonical value {expected!r}",
+                location,
+            )
+            if cell is not None:
+                analysis_coverage_cells[location] = actual
 
         all_formula_cells = [
             (sheet_name, cell)
@@ -1636,6 +1719,7 @@ def audit_workbook(workbook_path: str | Path, canonical: Mapping[str, Any]) -> d
         "technicalSentinelCells": technical_report,
         "earningsRows": earnings_report,
         "instrumentSentinel": instrument_report,
+        "analysisCoverageCells": analysis_coverage_cells,
         "failures": failures,
     }
 

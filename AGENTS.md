@@ -9,14 +9,23 @@ Sites report. It is research tooling, not investment advice.
 ## Start every task
 
 1. Read `README.md` and the installed `stock-research-system` skill.
-2. Load `config/stock-research-delivery.json`. If it does not exist, stop ticker
+2. Read `config/release-status.json`. Published tag `v1.0.0` is the stable
+   production default. The public-v2 branch is an unqualified release candidate
+   with no production authority; use it only for an explicitly authorized
+   canary and never describe a mechanics pass as promotion.
+3. Load `config/stock-research-delivery.json`. If it does not exist, stop ticker
    research and complete the setup in `docs/QUICKSTART.md`; never invent a Sites
    project identity or URL.
-3. Use the stable package in `skill/`. Never install, import, or treat anything
-   under `experimental/` as production authority.
-4. Discover the newest same-ticker run under the configured output root and
+4. Load `config/stock-research-capabilities.json`. For an expressly authorized
+   public-v2 canary, run the coordinator's `doctor` command with
+   `--allow-release-candidate`; otherwise plain `doctor` must remain red on
+   this branch. Treat every remaining blocker as real; the declaration and
+   opt-in grant no capability or production authority.
+5. Use only the selected release channel. Never install, import, or treat
+   anything under `experimental/` as production authority.
+6. Discover the newest same-ticker run under the configured output root and
    resume a nonterminal run unless the user has materially changed scope.
-5. Before new research, state the expected native main Sheet, conditional Driver
+7. Before new research, state the expected native main Sheet, conditional Driver
    Sheet, and private Sites route in the user's own project.
 
 Explicit `$stock-research-system` invocations and substantive public-company
@@ -33,9 +42,10 @@ mode only when the user explicitly requests the narrower scope.
 | Reader report | Configured private Sites project using source in `site/` and route `/research/{TICKER}` |
 | Workflow instructions | Installed `stock-research-system` skill; repository source is `skill/` |
 
-The Sheet and Site must derive from the same frozen canonical packet. A local
-workbook, local Site preview, screenshot, or uploaded-but-unverified file is not
-a completed external deliverable.
+The main Sheet and Site must derive from the same frozen final canonical
+packet. A Driver Sheet must retain the same economic-model identity through its
+separate delivery binding. A local workbook, local Site preview, screenshot, or
+uploaded-but-unverified file is not a completed external deliverable.
 
 ## Release contract
 
@@ -80,15 +90,20 @@ verify that the current operator can create and read back native Sheets and can
 deploy and verify the configured private Sites project. Do not borrow another
 project or broaden sharing to work around a permission failure.
 
-Build and audit the fixed 14-tab workbook before native-Sheet creation. Read
-back the required tabs, formulas, values, checks, and sentinels. When Business
-Drivers V2 exists, create and independently verify its separate Driver Sheet.
+Without Business Drivers V2, build and audit the fixed 14-tab workbook before
+native-Sheet creation. When Business Drivers V2 exists, preserve the stricter
+order: economic canonical draft/model → local 9-tab Driver XLSX and audit →
+external native Driver readback → final delivery-bound canonical packet →
+14-tab main workbook and audit → `local_built` → native main Sheet. Read back
+the required tabs, formulas, values, checks, and sentinels for each Sheet.
 Render Sites only after all required Sheet verification succeeds, then validate
 privacy, desktop/mobile behavior, live route, and snapshot bindings.
 
 ## Public-repository boundary
 
-`skill/` is the installable stable package. `experimental/` is review-only.
+`skill/` on this branch is the explicitly installable public-v2 release
+candidate, not stable production. Tag `v1.0.0` remains the default stable
+package. `experimental/` is review-only.
 `site/` is an empty template until the current operator stages private report
 data. `config/stock-research-delivery.example.json` contains no deployment
 identity; the ignored local copy owns that configuration.

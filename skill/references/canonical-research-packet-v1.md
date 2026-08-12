@@ -6,20 +6,30 @@
 workbook, native Google Sheet, Executive Summary, Context, optional Business
 Drivers V2 & Projections, GTM & Market, Leadership & Execution, and Investment
 Memo views. It is
-created after bridge review and before any downstream rendering. New releases
-use `packetVersion: 1.5` while retaining the stable top-level `schemaVersion:
-canonical-research-packet-v1`. V1.3 added listed-instrument, Financial History,
-prior-setup backtest, and independent decision-prose contracts. V1.5 adds the
-all-or-none connected investor-view trio. Preserved V1.3/V1.4 packets remain
-valid and immutable.
+created after bridge review and before any downstream rendering. New public-v2
+releases use `packetVersion: 1.9` while retaining the stable top-level
+`schemaVersion: canonical-research-packet-v1`. V1.3 added listed-instrument,
+Financial History, prior-setup backtest, and independent decision-prose
+contracts. V1.5 adds the all-or-none connected investor-view trio. V1.6 adds
+research-only publication. V1.7 and V1.8 are reserved experimental packet
+versions and must not be reinterpreted as public-v2. Preserved packets remain
+valid and immutable under the version that created them.
 
-Packet V1.6 adds a backwards-compatible research-only union. It declares
+Packet V1.9 retains Executive Summary as mandatory but replaces the historical
+trio-presence rule with the ten-family coverage contract. `gtmMarket` and
+`leadershipExecution` are independently required for `complete` or
+`partial_with_explicit_gaps`, optional for `insufficient_disclosure`, and
+forbidden for `not_applicable`. Their Site routes remain available as explicit
+coverage-gap pages when the rich object is absent. This override does not alter
+V1.5 through V1.8 semantics.
+
+Packet V1.6 added a backwards-compatible research-only union. It declares
 `publication.mode: research_only`, embeds the hash-bound valuation-eligibility
 payload, and uses a strict withheld-decision shape. It contains no scenario,
 target, recommendation, 2x, or valuation-derived entry outputs. Follow
-`research-only-publication-contract-v1.md`. Historical packets without
-`publication` and new `publication.mode: valued` packets keep the V1.5 valued
-contract.
+`research-only-publication-contract-v1.md`. Packet V1.9 keeps that strict
+withholding union but requires the complete nonvaluation evidence ledger and
+reader surfaces. Historical packets without `publication` remain valued.
 
 The machine-readable contract is
 `schemas/canonical-research-packet-v1.schema.json`. The deterministic
@@ -67,6 +77,45 @@ python3 scripts/canonical_packet.py validate AMD_Investment_Analysis.research-da
 
 ## Stable field contract
 
+### Analysis coverage in packet V1.9
+
+`analysisCoverage` is required for packet V1.9+ and optional-but-validated when
+present earlier. It is a closed object with exactly these families:
+
+`financials`, `earnings_catalysts`, `balance_sheet`, `market_landscape`,
+`competition`, `game_theory`, `social_customer_evidence`, `business_drivers`,
+`gtm`, and `leadership`.
+
+Every family is a closed disposition containing `status`, `materiality`,
+`rationale`, `sourceIds`, `knownOmissions`, and `readerImplication`. Status is
+`complete`, `partial_with_explicit_gaps`, `insufficient_disclosure`, or
+`not_applicable`; materiality is `material`, `supporting`, or `not_material`.
+
+- `complete` requires material/supporting treatment, sources, an actual
+  populated canonical surface, and no omissions.
+- `partial_with_explicit_gaps` requires material/supporting treatment, sources,
+  a populated surface, and explicit omissions.
+- `insufficient_disclosure` requires material/supporting treatment, the source
+  set inspected, and explicit omissions. It is the only material state allowed
+  without a populated surface.
+- `not_applicable` requires `not_material`, no omissions, and no populated
+  surface. It cannot be used to hide missing evidence.
+
+Resolve families deterministically: Financial History; Earnings Tracker;
+Balance Sheet & Debt; Market Landscape; Competitive Position or GTM competitive
+alternatives; Game Theory; Social Signals or GTM sentiment observations;
+Business Drivers; GTM; and Leadership. Source IDs resolve to the canonical
+ledger. Normalize disposition prose whitespace and array order before hashing;
+never infer a status from mere field presence.
+
+The main workbook, native-Sheet readback, Sites snapshot, and ResearchRun must
+bind an exact copy/hash of the normalized ledger. A release cannot be complete
+when any reader surface silently omits it.
+Concretely, the main workbook's `Sources & Audit` tab contains a physical
+ten-row ledger, its audit emits `analysisCoverageCells`, native-Sheet readback
+exact-matches those cells, and the Sites snapshot `/analysisCoverage` object
+exact-matches canonical.
+
 - Sources use `publishedAt` and an explicit boolean `primary`; `date` and
   authority-name inference are not canonical.
 - `listedInstrument` is the source-backed security actually priced. It requires
@@ -96,8 +145,10 @@ python3 scripts/canonical_packet.py validate AMD_Investment_Analysis.research-da
   and required values cannot be null. When not required, the reason remains
   explicit and sourced.
 - Context claims use `status`: `observed`, `inferred`, or `hypothesis`.
-- Packet V1.5 requires `gtmMarket`, `leadershipExecution`, and the versioned
-  `executiveSummary` together. Follow
+- Packet V1.5 through V1.8 requires `gtmMarket`, `leadershipExecution`, and the
+  versioned `executiveSummary` together. Packet V1.9 always requires
+  `executiveSummary` and reconciles each other view independently to
+  `analysisCoverage` as described above. Follow
   `integrated-investor-views-contract-v1.md`; `scripts/integrated_views.py`
   enforces cross-view IDs, evidence boundaries, controlled assessment labels,
   monitoring links, and the pointer-only summary.
@@ -126,15 +177,27 @@ python3 scripts/canonical_packet.py validate AMD_Investment_Analysis.research-da
   `forecastSeries[]`, `reconciliations[]`, bear/base/bull `scenarios[]`,
   `sensitivities[]`, `monitoring[]`, one `holdout`,
   `integratedTakeaways[]`, `investmentHandoff`, `checks[]`, and
-  `decisionIntegration`. Its `modelSha256` recalculates over deterministic model
-  JSON with the hash field removed.
-- `businessDrivers.googleSheetUrl` is optional only for draft compatibility. A
-  full V2 release sets it to the separate verified native Driver Sheet before
-  computing `modelSha256`. The run's `driverSheetReadback`, Sites
-  `links.driverModel`, and Sites `audit.driverSheet` bind the same spreadsheet
-  identity, model hash, verification time, and source-workbook hash when
-  present. The final Sites snapshot is generated after both the Driver Sheet
-  and main 14-tab Sheet verify.
+  `decisionIntegration`. Packet V1.9 models additionally require a 12–18 month
+  `forecastHorizon`, disclosure-mechanism inventory, and executable
+  `workbookModel` graph.
+- In packet V1.9, `economicModelSha256` excludes `googleSheetUrl`,
+  `deliveryBinding`, `deliveryBindingSha256`, and both self-hash spellings.
+  `modelSha256` remains a compatibility alias of that economic hash. Optional
+  `deliveryBinding` holds the native spreadsheet ID/URL, verification time,
+  raw external-provider response hash, economic hash, and optional
+  source-workbook hash;
+  `deliveryBindingSha256` hashes that delivery object independently. Changing a
+  Sheet identity must not change the economic model hash.
+- The V1.9 `workbookModel` is the only basis for calling a Driver Sheet
+  editable. It contains typed input nodes, constrained arithmetic formula nodes
+  using `@{nodeId}` references, and exact base and scenario output bindings.
+  The graph is acyclic; every forecast-series/period and every scenario output
+  coordinate is bound exactly once and recalculates at full precision. Older
+  V2 payloads without that graph remain evidence models, not proof of an
+  executable formula model.
+- The run's provider-backed Driver Sheet readback, Sites link, and Sites audit
+  bind both economic and delivery hashes. The final Sites snapshot is generated
+  after both the Driver Sheet and main 14-tab Sheet verify.
 - `modules[]` contains exactly one disposition for each lens: `demand`,
   `capacity`, `product`, `deployment_margin`, and `unit_economics`. Each module
   has status `modeled`, `not_applicable`, or `insufficient_disclosure`, a

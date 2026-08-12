@@ -24,8 +24,9 @@ exists, and the existing private Sites route.
 When every qualified valuation policy is deterministically ineligible, use
 `research-only-publication-contract-v1.md`. This remains `full` workflow scope:
 the Context, operating model, audited Sheets, and Sites views are delivered,
-while valuation, recommendation, 2x, and valuation-derived entry facts are
-withheld. Do not confuse this internal policy disposition with
+while only valuation, recommendation, 2x, and valuation-derived entry facts are
+withheld. The complete nonvaluation dossier remains visible. Do not confuse
+this internal policy disposition with
 `blocked_external`.
 
 ## Canonical flow
@@ -38,7 +39,7 @@ Validated Context packet ── proposed bridges
     independent bridge review and pre-context baseline
           ↓
 Optional Business Drivers V2: archetype, five modules, holdout, handoff
-          ├── editable formula model → verified native Driver Sheet
+          ├── validated V1.9 workbook-model DAG → verified native Driver Sheet
           ↓
 GTM & Market + Leadership & Execution, linked to Context, drivers, and bridges
           ↓
@@ -87,7 +88,12 @@ Replace abstract framework language, repetitive restatement, empty contrasts,
 and inconsistent heading or bullet style with concrete company-specific prose,
 without changing facts, source IDs, formulas, controlled labels, or numbers.
 
-Before canonical normalization, run `scripts/technical_entry.py` against the frozen ticker OHLCV, construct valuation with `scripts/scenario_policy.py`, and derive recommendation/2x labels plus the valuation-entry and actionable-entry policies with `scripts/decision_policy.py`. Follow `scenario-valuation-contract-v1.md` and `deterministic-decision-contract-v1.md`; narrative synonyms are presentation text, never canonical values. When V2 exists, finalize its valuation bindings, build the separate editable formula model, create and verify a new native Driver Sheet, set `businessDrivers.googleSheetUrl` to that exact URL, then compute the model hash. The Driver Sheet readback binds the run, ticker, native spreadsheet identity, model hash, capture time, and source-workbook hash when present.
+Before canonical normalization, run `scripts/technical_entry.py` against the frozen ticker OHLCV, construct valuation with `scripts/scenario_policy.py`, and derive recommendation/2x labels plus the valuation-entry and actionable-entry policies with `scripts/decision_policy.py`. Follow `scenario-valuation-contract-v1.md` and `deterministic-decision-contract-v1.md`; narrative synonyms are presentation text, never canonical values. When V2 exists, finalize its valuation bindings and validate the V1.9 horizon, disclosure inventory, and executable workbook-model DAG before creating the separate Driver Sheet. Freeze `economicModelSha256` before external delivery. After provider-backed readback, bind the Sheet ID/URL, verification time, readback hash, and optional source-workbook hash in `deliveryBinding` and compute `deliveryBindingSha256`; never put those delivery fields into the economic hash.
+
+The delivery binding's `readbackSha256` is specifically the raw external
+provider response SHA-256. It is not the hash of the generated readback wrapper
+file, because that wrapper contains the binding and would make the identity
+circular.
 
 After canonical normalization, build the XLSX and 14 indexed previews with
 `scripts/create_stock_research_workbook.mjs`, then open and verify the XLSX
@@ -127,6 +133,11 @@ or permit a recommendation.
 
 Advance one state at a time. Never edit state directly. The manifest tool rejects skips, regressions, and premature transitions.
 
+New public-v2 manifests carry the immutable release-contract marker
+`public-stock-research-v2`; that marker makes packet V1.9 and its completeness
+ledger mandatory before `local_built`. Absence is accepted only for preserved
+pre-v2 manifests and does not provide a downgrade path for a newly created run.
+
 ### External blocks
 
 Use `blocked_external` for permission, authentication, quota, connector, or hosting failures. Record:
@@ -158,16 +169,26 @@ The `local_built` stage requires these hashed artifacts:
 - exactly 14 workbook previews bound to the workbook hash.
 
 When V2 exists, `local_built` also carries the editable driver-model workbook
-and a hashed `driverSheetReadback`. The readback identifies a separate native
-Google Sheet and binds its URL, spreadsheet ID, capture time, model hash, and
-source-workbook hash when present. `businessDrivers.googleSheetUrl` must equal
-that verified URL before canonical freeze.
+and its direct `business-drivers-workbook-audit-v2` JSON, plus a hashed
+`driverSheetReadback`. The audit binds the exact nine-tab order, economic
+model, formula graph, scenario outputs, visible checks, and the provider
+readback cell contract. The readback identifies a separate native Google Sheet
+and binds its URL, spreadsheet ID, capture time, economic model hash, raw
+provider-response hash, Driver-XLSX hash, audit hash, and provider-contract
+hash. Packet V1.9 stores that identity in `businessDrivers.deliveryBinding`; legacy
+`googleSheetUrl` remains only for preserved compatibility packets.
+
+The compatibility field `sourceWorkbookSha256` always equals the exported
+nine-tab Driver XLSX byte hash for this delivery surface. It never means the
+fourteen-tab main workbook. The XLSX does not contain its own hash; the direct
+audit computes the hash after export and every later surface compares it.
 
 After `sheet_verified`, the `site_validated` stage additionally requires the
 final Sites snapshot JSON. It binds the run ID, canonical hash, exact verified
 main Sheet ID and URL, `sheetVerifiedAt`, and, for V2, the exact Driver Sheet
-identity, model hash, and `driversSheetVerifiedAt`. Its `generatedAt` timestamp
-is on or after every required Sheet verification time.
+identity, economic and delivery hashes, and `driversSheetVerifiedAt`. It also
+binds `analysisCoverage` exact-equal for packet V1.9. Its `generatedAt`
+timestamp is on or after every required Sheet verification time.
 
 When present, `businessDrivers` is a canonical `business-drivers-v2` payload
 with its own model hash, evidence labels, driver/claim/bridge traceability,
@@ -183,10 +204,25 @@ The canonical JSON must use `canonical-research-packet-v1`, conform to
 deterministic writer in `scripts/canonical_packet.py`. The exact packet-byte hash
 is the downstream identity. A separately normalized semantic view of a legacy
 packet cannot replace that deployed identity without rebuilding every surface.
-The top-level schema identifier remains `canonical-research-packet-v1`. New full
-releases require `packetVersion: 1.5` and the connected view trio; preserved
-historical releases remain valid at `1.3+`. The artifact reference records that
-schema identifier and packet version separately.
+The top-level schema identifier remains `canonical-research-packet-v1`. New
+public-v2 full releases require `packetVersion: 1.9`, mandatory Executive
+Summary, coverage-conditioned GTM and Leadership objects, and the ten-family
+`analysisCoverage` ledger. V1.7/V1.8 remain reserved for
+their experimental contracts. Preserved historical releases remain valid at
+`1.3+`. The artifact reference records schema and packet version separately.
+
+Packet V1.9 coverage is a release surface, not metadata decoration. Require an
+explicit disposition for Financials, Earnings & Catalysts, Balance Sheet,
+Market Landscape, Competition, Game Theory, Social/Customer Evidence, Business
+Drivers, GTM, and Leadership. `complete` and
+`partial_with_explicit_gaps` resolve to populated canonical evidence;
+`insufficient_disclosure` names the source set and gaps; `not_applicable` is
+reserved for a genuinely nonmaterial absent family. The ResearchRun, main
+workbook/native Sheet, and Sites snapshot bind the normalized ledger exactly.
+The main workbook's `Sources & Audit` tab contains the physical ten-row ledger;
+the workbook audit emits `analysisCoverageCells`; the native-Sheet readback
+exact-matches those cells; and the Sites snapshot `/analysisCoverage` object
+exact-matches canonical.
 
 The Google Sheet must be native, identify the spreadsheet and ticker, contain this tab order, and verify sentinels from the named tabs:
 
@@ -195,17 +231,22 @@ The Google Sheet must be native, identify the spreadsheet and ticker, contain th
 For a full completed run, the native Sheet readback must reproduce the workbook audit's six ordered profile-specific semantics (`CHK-001` through `CHK-006` for valued releases or `RO-001` through `RO-006` for research-only releases) and every audited required formula cell, plus the profile-specific finance sentinels defined in `research-run-v1.md`. The direct audit must reject zero formulas, stale caches, formula-error tokens, literal substitutes in required formula cells, altered check semantics, or percent formats on prices and targets. Presentation evidence must bind the source workbook hash and exactly 14 indexed preview hashes in tab order. Record the authoritative lowercase 64-hex skill revision in `skillRevisionSha256`.
 
 When Business Drivers V2 exists, its editable formula model lives in a second
-native Google Sheet. The Driver Sheet readback and run metadata must match the
-canonical `googleSheetUrl` and `modelSha256`; the main 14-tab research Sheet is
-not a substitute.
+native Google Sheet only when its `workbookModel` graph validates. The Driver
+Sheet readback and run metadata must match the canonical economic and delivery
+hashes, Sheet identity, and provider evidence; the main 14-tab research Sheet
+is not a substitute. An older V2 payload without an executable graph is an
+evidence model, not an editable-formula claim.
 
 The private Sites project must provide:
 
-- `/research/{TICKER}` with the one-page Executive Summary as default for V1.5 packets;
+- `/research/{TICKER}` with the one-page Executive Summary as default;
 - `/research/{TICKER}?view=context` with Context;
 - `/research/{TICKER}?view=drivers` when a validated `business-drivers-v2` payload exists;
-- `/research/{TICKER}?view=gtm` with GTM & Market;
-- `/research/{TICKER}?view=leadership` with Leadership & Execution;
+- `/research/{TICKER}?view=gtm` with GTM & Market, or for packet V1.9 the
+  exact GTM coverage-gap disposition when the rich object is absent;
+- `/research/{TICKER}?view=leadership` with Leadership & Execution, or for
+  packet V1.9 the exact Leadership coverage-gap disposition when the rich
+  object is absent;
 - `/research/{TICKER}?view=investment` with the decision-first memo;
 - an exact verified Driver Sheet link and audit binding when V2 exists;
 - the ticker in the root registry;
@@ -357,7 +398,12 @@ If any check fails, refresh the price, recompute the model and decision, regener
 3. **Finance:** `OK` workbook checks, no formula errors, scenario math, loss probability, 2x price, dilution math, sourced Financial History reconciliation, and prior-setup return math.
 4. **Cross-artifact:** exact stable IDs and full-precision decision facts across canonical data, Sheet readback, and Sites snapshot.
 5. **Sheet:** main native identity, exact tabs, formula-bearing readbacks that match the direct workbook audit, six fixed check semantics, required finance/decision sentinels, and, for V2, a separate native Driver Sheet readback bound to its URL and model hash.
-6. **Sites:** private routes, Context default, Investment view, optional validated Business Drivers V2 view, root registry, successful deployment, matching hash, the new run's exact main Sheet and conditional Driver Sheet identities, and snapshot generation on or after every required Sheet verification.
+6. **Sites:** private routes, Executive Summary default, Context and Investment
+   views, packet-V1.9 GTM/Leadership rich-or-gap routes, required validated
+   Business Drivers V2 view whenever the canonical model exists, root
+   registry, successful deployment, matching hash, the new run's exact main
+   Sheet and conditional Driver Sheet identities, and snapshot generation on
+   or after every required Sheet verification.
 7. **Privacy:** no local paths in published content, PII, credentials, transcript bodies, object serialization, evaluator language, internal notes, or wrong-ticker identity.
 8. **Presentation:** all workbook tabs rendered; desktop/mobile overflow,
    hydration, navigation, and ticker-isolation checks passed; Context, optional

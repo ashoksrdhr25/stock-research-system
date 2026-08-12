@@ -7,6 +7,7 @@ import {
   mapExecutiveSummaryPayload,
   mapGtmMarketPayload,
   mapLeadershipExecutionPayload,
+  mapAnalysisCoverage,
   mapValuationEligibility,
   validateDriverSheetReadbackBinding,
   validateSheetReadbackBinding,
@@ -802,6 +803,121 @@ function researchOnlySnapshot() {
   return snapshot;
 }
 
+function upgradeSnapshotToV19(snapshot) {
+  snapshot.schemaVersion = "1.9";
+  const economicModelSha256 = snapshot.businessDrivers.modelSha256;
+  const deliveryBinding = {
+    economicModelSha256,
+    spreadsheetId: snapshot.audit.driverSheet.spreadsheetId,
+    googleSheetUrl: snapshot.links.driverModel,
+    verifiedAt: snapshot.audit.driverSheet.verifiedAt,
+    readbackSha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    ...(snapshot.audit.driverSheet.sourceWorkbookSha256 ? { sourceWorkbookSha256: snapshot.audit.driverSheet.sourceWorkbookSha256 } : {}),
+  };
+  const deliveryBindingSha256 = canonicalPolicySha256(deliveryBinding);
+  Object.assign(snapshot.businessDrivers, { economicModelSha256, deliveryBinding, deliveryBindingSha256 });
+  Object.assign(snapshot.audit.driverSheet, {
+    economicModelSha256,
+    deliveryBindingSha256,
+    readbackSha256: deliveryBinding.readbackSha256,
+  });
+  return snapshot;
+}
+
+function coverageFor(snapshot) {
+  const evidencePresent = {
+    financials: snapshot.financials.rows.length > 0,
+    earnings_catalysts: snapshot.earnings.rows.length > 0 || snapshot.earnings.catalysts.length > 0,
+    balance_sheet: snapshot.balanceSheet.history.length > 0 || snapshot.balanceSheet.debtSchedule.length > 0,
+    market_landscape: snapshot.marketLandscape.lanes.length > 0 || snapshot.marketLandscape.historicalWinners.length > 0,
+    competition: snapshot.competition.powers.length > 0 || snapshot.competition.landscape.length > 0,
+    game_theory: snapshot.gameTheory.players.length > 0 || snapshot.gameTheory.games.length > 0,
+    social_customer_evidence: snapshot.social.length > 0 || (snapshot.gtmMarket?.sentiment?.observations?.length || 0) > 0,
+    business_drivers: Boolean(snapshot.businessDrivers),
+    gtm: Boolean(snapshot.gtmMarket),
+    leadership: Boolean(snapshot.leadershipExecution),
+  };
+  return Object.fromEntries(Object.entries(evidencePresent).map(([family, populated]) => [family, {
+    status: populated ? "complete" : "insufficient_disclosure",
+    materiality: "material",
+    rationale: populated ? `${family} evidence is published.` : `${family} evidence is not available in this packet.`,
+    sourceIds: ["S1"],
+    knownOmissions: populated ? [] : [`No published ${family} evidence.`],
+    readerImplication: populated ? "Use the published evidence trace." : "Treat this as a diligence gap rather than a neutral finding.",
+  }]));
+}
+
+function sparseV19Snapshot(mode, { includeGtm, includeLeadership, absentStatus }) {
+  const snapshot = mode === "research_only" ? researchOnlySnapshot() : additiveViewsSnapshot();
+  upgradeSnapshotToV19(snapshot);
+  if (!includeGtm) {
+    delete snapshot.gtmMarket;
+    snapshot.executiveSummary.gtmTakeawayIds = [];
+    snapshot.executiveSummary.watchReferences = snapshot.executiveSummary.watchReferences.filter((row) => row.kind !== "gtm_monitoring");
+    if (includeLeadership) {
+      for (const challenge of snapshot.leadershipExecution.challenges) challenge.gtmTakeawayIds = [];
+    }
+  }
+  if (!includeLeadership) {
+    delete snapshot.leadershipExecution;
+    snapshot.executiveSummary.leadershipChallengeIds = [];
+    snapshot.executiveSummary.watchReferences = snapshot.executiveSummary.watchReferences.filter((row) => row.kind !== "leadership_monitoring");
+  }
+  snapshot.analysisCoverage = coverageFor(snapshot);
+  for (const [family, present] of [["gtm", includeGtm], ["leadership", includeLeadership]]) {
+    if (present || absentStatus !== "not_applicable") continue;
+    snapshot.analysisCoverage[family] = {
+      status: "not_applicable",
+      materiality: "not_material",
+      rationale: `${family} is not applicable to this research packet.`,
+      sourceIds: ["S1"],
+      knownOmissions: [],
+      readerImplication: `No ${family} conclusion should be inferred.`,
+    };
+  }
+  return snapshot;
+}
+
+function populatedCoverageFamily(snapshot) {
+  return Object.keys(coverageFor(snapshot)).find((family) => coverageFor(snapshot)[family].status === "complete");
+}
+
+function emptyCoverageFamily(snapshot) {
+  return Object.keys(coverageFor(snapshot)).find((family) => coverageFor(snapshot)[family].status === "insufficient_disclosure");
+}
+
+function clearCoverageSurface(snapshot, family) {
+  if (family === "financials") snapshot.financials.rows = [];
+  if (family === "earnings_catalysts") {
+    snapshot.earnings.rows = [];
+    snapshot.earnings.catalysts = [];
+  }
+  if (family === "balance_sheet") {
+    snapshot.balanceSheet.history = [];
+    snapshot.balanceSheet.debtSchedule = [];
+    snapshot.balanceSheet.liquidity = [];
+  }
+  if (family === "market_landscape") {
+    snapshot.marketLandscape.lanes = [];
+    snapshot.marketLandscape.historicalWinners = [];
+  }
+  if (family === "competition") {
+    snapshot.competition.powers = [];
+    snapshot.competition.landscape = [];
+  }
+  if (family === "game_theory") {
+    snapshot.gameTheory.players = [];
+    snapshot.gameTheory.games = [];
+  }
+  if (family === "social_customer_evidence") {
+    snapshot.social = [];
+    if (snapshot.gtmMarket?.sentiment) snapshot.gtmMarket.sentiment.observations = [];
+  }
+  if (family === "business_drivers") delete snapshot.businessDrivers;
+  if (family === "gtm") delete snapshot.gtmMarket;
+  if (family === "leadership") delete snapshot.leadershipExecution;
+}
+
 test("the public template accepts an intentionally empty report registry", () => {
   assert.doesNotThrow(() => validateReportRegistry({}, {}));
 });
@@ -828,6 +944,370 @@ test("research-only publication preserves audited research while withholding val
   assert.match(snapshot.links.googleSheet, /^https:\/\/docs\.google\.com\/spreadsheets\/d\//);
   assert.ok(snapshot.audit.sheet);
   assert.ok(snapshot.audit.driverSheet);
+});
+
+test("packet 1.9 research-only publication requires an explicit ten-family coverage ledger", () => {
+  const snapshot = researchOnlySnapshot();
+  upgradeSnapshotToV19(snapshot);
+  snapshot.analysisCoverage = coverageFor(snapshot);
+  assert.doesNotThrow(() => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }));
+  assert.deepEqual(Object.keys(snapshot.analysisCoverage).sort(), [
+    "balance_sheet", "business_drivers", "competition", "earnings_catalysts", "financials",
+    "game_theory", "gtm", "leadership", "market_landscape", "social_customer_evidence",
+  ]);
+});
+
+test("packet 1.9 research-only publication can disclose no Business Drivers model without inventing a Driver Sheet", () => {
+  const snapshot = researchOnlySnapshot();
+  upgradeSnapshotToV19(snapshot);
+  delete snapshot.businessDrivers;
+  delete snapshot.links.driverModel;
+  delete snapshot.audit.driverSheet;
+  for (const row of snapshot.gtmMarket.customerSegments) row.businessDriverIds = [];
+  for (const row of snapshot.gtmMarket.userSegments) row.businessDriverIds = [];
+  for (const row of snapshot.gtmMarket.buyerProfiles) row.businessDriverIds = [];
+  for (const row of snapshot.gtmMarket.motions) row.businessDriverIds = [];
+  for (const row of snapshot.gtmMarket.integratedTakeaways) row.businessDriverIds = [];
+  for (const row of snapshot.leadershipExecution.challenges) row.businessDriverIds = [];
+  snapshot.executiveSummary.businessTakeawayIds = [];
+  snapshot.executiveSummary.watchReferences = snapshot.executiveSummary.watchReferences.filter((row) => row.kind !== "business_monitoring");
+  snapshot.analysisCoverage = coverageFor(snapshot);
+  snapshot.analysisCoverage.business_drivers = {
+    status: "insufficient_disclosure",
+    materiality: "material",
+    rationale: "The available disclosure was reviewed but did not support a complete executable operating model.",
+    sourceIds: ["S1"],
+    knownOmissions: ["A source-complete formula-linked operating model is unavailable."],
+    readerImplication: "Treat the missing Driver model as a diligence gap, not a neutral assumption.",
+  };
+  assert.doesNotThrow(() => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }));
+});
+
+test("packet 1.9 accepts the sparse GTM and Leadership matrix for valued and research-only reports", () => {
+  const matrix = [
+    { includeGtm: false, includeLeadership: false },
+    { includeGtm: true, includeLeadership: false },
+    { includeGtm: false, includeLeadership: true },
+    { includeGtm: true, includeLeadership: true },
+  ];
+  for (const mode of ["full", "research_only"]) {
+    for (const absentStatus of ["insufficient_disclosure", "not_applicable"]) {
+      for (const shape of matrix) {
+        const snapshot = sparseV19Snapshot(mode, { ...shape, absentStatus });
+        assert.doesNotThrow(
+          () => validatePublishedReport(snapshot, { mode, expectedTicker: "TEST" }),
+          `${mode} ${absentStatus} gtm=${shape.includeGtm} leadership=${shape.includeLeadership}`,
+        );
+      }
+    }
+  }
+});
+
+test("packet 1.9 requires populated GTM and Leadership statuses and forbids not-applicable surfaces", () => {
+  const missingGtm = sparseV19Snapshot("research_only", {
+    includeGtm: false,
+    includeLeadership: false,
+    absentStatus: "insufficient_disclosure",
+  });
+  missingGtm.analysisCoverage.gtm = {
+    ...missingGtm.analysisCoverage.gtm,
+    status: "complete",
+    knownOmissions: [],
+  };
+  assert.throws(
+    () => validatePublishedReport(missingGtm, { mode: "research_only", expectedTicker: "TEST" }),
+    /gtm cannot be complete when its published surface is empty/i,
+  );
+
+  const forbiddenLeadership = sparseV19Snapshot("full", {
+    includeGtm: true,
+    includeLeadership: true,
+    absentStatus: "insufficient_disclosure",
+  });
+  forbiddenLeadership.analysisCoverage.leadership = {
+    ...forbiddenLeadership.analysisCoverage.leadership,
+    status: "not_applicable",
+    materiality: "not_material",
+    knownOmissions: [],
+  };
+  assert.throws(
+    () => validatePublishedReport(forbiddenLeadership, { mode: "full", expectedTicker: "TEST" }),
+    /leadership cannot be not_applicable when its published surface is populated/i,
+  );
+});
+
+test("packet 1.9 Executive Summary references exactly the surfaces that exist", () => {
+  const sparse = sparseV19Snapshot("research_only", {
+    includeGtm: false,
+    includeLeadership: false,
+    absentStatus: "insufficient_disclosure",
+  });
+  sparse.executiveSummary.gtmTakeawayIds = ["GTM-TAKE-CORE"];
+  assert.throws(
+    () => validatePublishedReport(sparse, { mode: "research_only", expectedTicker: "TEST" }),
+    /gtmTakeawayIds references unknown ID/i,
+  );
+
+  const populated = sparseV19Snapshot("full", {
+    includeGtm: true,
+    includeLeadership: true,
+    absentStatus: "insufficient_disclosure",
+  });
+  populated.executiveSummary.leadershipChallengeIds = [];
+  assert.throws(
+    () => validatePublishedReport(populated, { mode: "full", expectedTicker: "TEST" }),
+    /leadershipChallengeIds must not be empty/i,
+  );
+});
+
+test("packet 1.9 allows an empty watch list only when no monitor surface exists", () => {
+  const sparse = sparseV19Snapshot("research_only", {
+    includeGtm: false,
+    includeLeadership: false,
+    absentStatus: "insufficient_disclosure",
+  });
+  delete sparse.businessDrivers;
+  delete sparse.links.driverModel;
+  delete sparse.audit.driverSheet;
+  sparse.executiveSummary.businessTakeawayIds = [];
+  sparse.executiveSummary.watchReferences = [];
+  sparse.analysisCoverage = coverageFor(sparse);
+  assert.doesNotThrow(() => validatePublishedReport(sparse, { mode: "research_only", expectedTicker: "TEST" }));
+
+  const monitored = sparseV19Snapshot("full", {
+    includeGtm: false,
+    includeLeadership: false,
+    absentStatus: "insufficient_disclosure",
+  });
+  monitored.executiveSummary.watchReferences = [];
+  assert.throws(
+    () => validatePublishedReport(monitored, { mode: "full", expectedTicker: "TEST" }),
+    /watchReferences must not be empty/i,
+  );
+});
+
+test("packet 1.8 preserves the legacy all-or-none additive-view rejection", () => {
+  const snapshot = additiveViewsSnapshot();
+  snapshot.schemaVersion = "1.8";
+  delete snapshot.leadershipExecution;
+  assert.throws(
+    () => validatePublishedReport(snapshot, { mode: "full", expectedTicker: "TEST" }),
+    /must publish together/i,
+  );
+});
+
+test("packet 1.9 publisher maps an explicitly sparse view set and rejects coverage/presence drift", () => {
+  const payloads = additiveViewPayloads();
+  const sourceSnapshot = researchOnlySnapshot();
+  const coverage = coverageFor(sourceSnapshot);
+  for (const family of ["gtm", "leadership"]) {
+    coverage[family] = {
+      ...coverage[family],
+      status: "insufficient_disclosure",
+      knownOmissions: [`No validated ${family} surface.`],
+    };
+  }
+  const sparseSummary = {
+    ...payloads.executiveSummary,
+    gtmTakeawayIds: [],
+    leadershipChallengeIds: [],
+    watchReferences: [],
+  };
+  const args = {
+    ticker: "TEST",
+    mode: "full",
+    "research-data": "test.json",
+    "sheet-url": "https://docs.google.com/spreadsheets/d/test/edit",
+  };
+  assert.doesNotThrow(() => buildSnapshot(
+    { ticker: "TEST", packetVersion: "1.9", analysisCoverage: coverage, executiveSummary: sparseSummary },
+    { analyses: [{ analysis_date: "2026-07-10" }], version: "test" },
+    [],
+    args,
+  ));
+
+  const requiresGtm = structuredClone(coverage);
+  requiresGtm.gtm = { ...requiresGtm.gtm, status: "complete", knownOmissions: [] };
+  assert.throws(
+    () => buildSnapshot(
+      { ticker: "TEST", packetVersion: "1.9", analysisCoverage: requiresGtm, executiveSummary: sparseSummary },
+      { analyses: [{ analysis_date: "2026-07-10" }], version: "test" },
+      [],
+      args,
+    ),
+    /requires gtmMarket/i,
+  );
+});
+
+test("publisher preserves the exact packet 1.9 coverage snapshot shape and rejects drift", () => {
+  const snapshot = researchOnlySnapshot();
+  const canonicalCoverage = coverageFor(snapshot);
+  const publishedCoverage = mapAnalysisCoverage(canonicalCoverage);
+  assert.deepEqual(publishedCoverage, canonicalCoverage);
+  for (const item of Object.values(publishedCoverage)) {
+    assert.deepEqual(Object.keys(item), [
+      "status", "materiality", "rationale", "sourceIds", "knownOmissions", "readerImplication",
+    ]);
+  }
+
+  assert.throws(
+    () => mapAnalysisCoverage({ ...canonicalCoverage, invented_family: canonicalCoverage.financials }),
+    /requires exact families/i,
+  );
+  const drifted = structuredClone(canonicalCoverage);
+  drifted.financials.confidence = "high";
+  assert.throws(() => mapAnalysisCoverage(drifted), /requires exact fields/i);
+});
+
+test("packet 1.9 cannot infer coverage from populated surfaces", () => {
+  const snapshot = researchOnlySnapshot();
+  upgradeSnapshotToV19(snapshot);
+  assert.throws(
+    () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+    /requires analysisCoverage/i,
+  );
+});
+
+test("coverage gaps must name their omissions and complete coverage must have evidence", () => {
+  const snapshot = researchOnlySnapshot();
+  upgradeSnapshotToV19(snapshot);
+  snapshot.analysisCoverage = coverageFor(snapshot);
+  const gapFamily = Object.keys(snapshot.analysisCoverage).find((family) => snapshot.analysisCoverage[family].status !== "complete");
+  assert.ok(gapFamily);
+  snapshot.analysisCoverage[gapFamily].knownOmissions = [];
+  assert.throws(
+    () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+    /must name its known omissions/i,
+  );
+});
+
+test("complete coverage requires material evidence, sources, a populated surface, and no omissions", () => {
+  const base = researchOnlySnapshot();
+  upgradeSnapshotToV19(base);
+  base.analysisCoverage = coverageFor(base);
+  const family = populatedCoverageFamily(base);
+  assert.ok(family);
+
+  for (const [label, mutate, expected] of [
+    ["not-material disposition", (snapshot) => { snapshot.analysisCoverage[family].materiality = "not_material"; }, /complete requires material or supporting materiality/i],
+    ["empty source set", (snapshot) => { snapshot.analysisCoverage[family].sourceIds = []; }, /complete requires source IDs/i],
+    ["known omission", (snapshot) => { snapshot.analysisCoverage[family].knownOmissions = ["A declared gap."]; }, /cannot be complete with known omissions/i],
+    ["empty published surface", (snapshot) => { clearCoverageSurface(snapshot, family); }, new RegExp(`${family} cannot be complete when its published surface is empty`, "i")],
+  ]) {
+    const snapshot = structuredClone(base);
+    mutate(snapshot);
+    assert.throws(
+      () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+      expected,
+      label,
+    );
+  }
+});
+
+test("partial coverage requires material evidence, sources, omissions, and a populated surface", () => {
+  const base = researchOnlySnapshot();
+  upgradeSnapshotToV19(base);
+  base.analysisCoverage = coverageFor(base);
+  const family = populatedCoverageFamily(base);
+  assert.ok(family);
+  base.analysisCoverage[family] = {
+    ...base.analysisCoverage[family],
+    status: "partial_with_explicit_gaps",
+    knownOmissions: ["Segment margins are not disclosed."],
+  };
+  assert.doesNotThrow(() => validatePublishedReport(base, { mode: "research_only", expectedTicker: "TEST" }));
+
+  for (const [label, mutate, expected] of [
+    ["not-material disposition", (snapshot) => { snapshot.analysisCoverage[family].materiality = "not_material"; }, /partial_with_explicit_gaps requires material or supporting materiality/i],
+    ["empty source set", (snapshot) => { snapshot.analysisCoverage[family].sourceIds = []; }, /partial_with_explicit_gaps requires source IDs/i],
+    ["empty omission set", (snapshot) => { snapshot.analysisCoverage[family].knownOmissions = []; }, /must name its known omissions/i],
+    ["empty published surface", (snapshot) => { clearCoverageSurface(snapshot, family); }, /cannot be partial when its published surface is empty/i],
+  ]) {
+    const snapshot = structuredClone(base);
+    mutate(snapshot);
+    assert.throws(
+      () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+      expected,
+      label,
+    );
+  }
+});
+
+test("insufficient-disclosure coverage requires material evidence, sources, and named omissions", () => {
+  const base = researchOnlySnapshot();
+  upgradeSnapshotToV19(base);
+  base.analysisCoverage = coverageFor(base);
+  const family = emptyCoverageFamily(base);
+  assert.ok(family);
+  assert.doesNotThrow(() => validatePublishedReport(base, { mode: "research_only", expectedTicker: "TEST" }));
+
+  for (const [label, mutate, expected] of [
+    ["not-material disposition", (snapshot) => { snapshot.analysisCoverage[family].materiality = "not_material"; }, /insufficient_disclosure requires material or supporting materiality/i],
+    ["empty source set", (snapshot) => { snapshot.analysisCoverage[family].sourceIds = []; }, /insufficient_disclosure requires source IDs/i],
+    ["empty omission set", (snapshot) => { snapshot.analysisCoverage[family].knownOmissions = []; }, /must name its known omissions/i],
+  ]) {
+    const snapshot = structuredClone(base);
+    mutate(snapshot);
+    assert.throws(
+      () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+      expected,
+      label,
+    );
+  }
+});
+
+test("not-applicable coverage requires not-material status, no omissions, and an empty surface", () => {
+  const base = researchOnlySnapshot();
+  upgradeSnapshotToV19(base);
+  base.analysisCoverage = coverageFor(base);
+  const family = emptyCoverageFamily(base);
+  assert.ok(family);
+  base.analysisCoverage[family] = {
+    ...base.analysisCoverage[family],
+    status: "not_applicable",
+    materiality: "not_material",
+    knownOmissions: [],
+  };
+  const populatedFamily = populatedCoverageFamily(base);
+  assert.ok(populatedFamily);
+  assert.doesNotThrow(() => validatePublishedReport(base, { mode: "research_only", expectedTicker: "TEST" }));
+
+  for (const [label, mutate, expected] of [
+    ["material disposition", (snapshot) => { snapshot.analysisCoverage[family].materiality = "material"; }, /not_applicable requires not_material materiality/i],
+    ["known omission", (snapshot) => { snapshot.analysisCoverage[family].knownOmissions = ["A gap is not a not-applicable disposition."]; }, /not_applicable cannot carry known omissions/i],
+    ["populated published surface", (snapshot) => {
+      snapshot.analysisCoverage[populatedFamily] = { ...snapshot.analysisCoverage[family], rationale: "Incorrectly declared not applicable." };
+    }, new RegExp(`${populatedFamily} cannot be not_applicable when its published surface is populated`, "i")],
+  ]) {
+    const snapshot = structuredClone(base);
+    mutate(snapshot);
+    assert.throws(
+      () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+      expected,
+      label,
+    );
+  }
+});
+
+test("a public distribution profile publishes only explicitly hash-bound safe downloads", () => {
+  const snapshot = researchOnlySnapshot();
+  snapshot.sitePresentation = {
+    profile: "single_ticker_distribution",
+    title: "Test Company research package",
+    downloads: [{
+      id: "audit",
+      label: "Download audit workbook",
+      url: "/downloads/TEST-audit.xlsx",
+      kind: "audit_workbook",
+      sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    }],
+  };
+  assert.doesNotThrow(() => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }));
+  snapshot.sitePresentation.downloads[0].url = "https://example.com/unbound.xlsx";
+  assert.throws(
+    () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+    /safe \/downloads\/ URL/i,
+  );
 });
 
 test("research-only publication accepts the closed-decision prose shape without valued memo fields", () => {
@@ -929,7 +1409,7 @@ for (const [label, mutate, expected] of [
   ["a valuation scenario", (report) => { report.valuation.scenarios = [{ id: "base", name: "Base" }]; }, /valuation scenarios must be empty/i],
   ["an external blocker", (report) => { report.valuation.eligibility.externalBlock = true; }, /externalBlock must be false/i],
   ["a valued Executive Summary", (report) => { report.executiveSummary.version = "executive-summary-v1"; }, /requires version executive-summary-v2/i],
-  ["a non-V2 Driver model", (report) => { report.businessDrivers.modelVersion = "business-drivers-v1"; }, /require a business-drivers-v2 model/i],
+  ["a non-V2 Driver model", (report) => { report.businessDrivers.modelVersion = "business-drivers-v1"; }, /published model must be business-drivers-v2/i],
   ["a missing main Sheet binding", (report) => { delete report.audit.sheet; }, /audit\.sheet is required/i],
   ["a missing Driver Sheet binding", (report) => { delete report.audit.driverSheet; }, /verified driver Sheet audit binding/i],
   ["a missing publication-mode audit binding", (report) => { delete report.audit.publicationMode; }, /audit publicationMode must be research_only/i],
@@ -1470,12 +1950,109 @@ test("V2 publication independently binds the driver model to its verified native
     },
   });
   assert.equal(binding.spreadsheetId, "driver-model-v2");
+  assert.deepEqual(Object.keys(binding).sort(), ["modelSha256", "spreadsheetId", "url", "verifiedAt"]);
   assert.throws(() => validateDriverSheetReadbackBinding({
     data: { runId: "TEST-20260710-v2", businessDrivers: businessDriversV2Fixture() },
     ticker: "TEST",
     driverModelUrl: "https://docs.google.com/spreadsheets/d/driver-model-v2/edit",
     readback: { ...binding, ticker: "TEST", runId: "TEST-20260710-v2", spreadsheetUrl: binding.url, nativeGoogleSheet: true, capturedAt: binding.verifiedAt, modelSha256: "f".repeat(64) },
   }), /model hash does not match/i);
+});
+
+test("packet 1.9 publisher binds independent Driver economics, delivery, and readback hashes", () => {
+  const drivers = businessDriversV2Fixture();
+  const readbackSha256 = "e".repeat(64);
+  const readback = {
+    schemaVersion: "driver-sheet-readback-v2",
+    ticker: "TEST",
+    runId: "TEST-20260710-v19",
+    spreadsheetId: "driver-model-v2",
+    spreadsheetUrl: "https://docs.google.com/spreadsheets/d/driver-model-v2/edit",
+    nativeGoogleSheet: true,
+    provider: "google_sheets",
+    providerAuthenticityProvenByThisTool: false,
+    authorizesResearchRunTransitionByItself: false,
+    modelSha256: drivers.modelSha256,
+    capturedAt: "2026-07-10T18:00:00Z",
+    responseSha256: readbackSha256,
+    readbackSha256,
+  };
+  const deliveryBinding = {
+    economicModelSha256: drivers.modelSha256,
+    spreadsheetId: readback.spreadsheetId,
+    googleSheetUrl: readback.spreadsheetUrl,
+    verifiedAt: readback.capturedAt,
+    readbackSha256,
+  };
+  Object.assign(drivers, {
+    economicModelSha256: drivers.modelSha256,
+    deliveryBinding,
+    deliveryBindingSha256: canonicalPolicySha256(deliveryBinding),
+  });
+  const data = { packetVersion: "1.9", runId: readback.runId, businessDrivers: drivers };
+  const binding = validateDriverSheetReadbackBinding({
+    data,
+    ticker: "TEST",
+    driverModelUrl: readback.spreadsheetUrl,
+    readback,
+  });
+  assert.deepEqual(binding, {
+    spreadsheetId: readback.spreadsheetId,
+    url: readback.spreadsheetUrl,
+    verifiedAt: readback.capturedAt,
+    modelSha256: drivers.modelSha256,
+    economicModelSha256: drivers.economicModelSha256,
+    deliveryBindingSha256: drivers.deliveryBindingSha256,
+    readbackSha256,
+  });
+  const published = mapBusinessDriversPayload({ businessDrivers: drivers, researchDate: "2026-07-10" });
+  assert.equal(published.economicModelSha256, drivers.economicModelSha256);
+  assert.equal(published.deliveryBindingSha256, drivers.deliveryBindingSha256);
+  assert.deepEqual(published.deliveryBinding, deliveryBinding);
+
+  const badReadback = structuredClone(data);
+  badReadback.businessDrivers.deliveryBinding.readbackSha256 = "f".repeat(64);
+  badReadback.businessDrivers.deliveryBindingSha256 = canonicalPolicySha256(badReadback.businessDrivers.deliveryBinding);
+  assert.throws(() => validateDriverSheetReadbackBinding({
+    data: badReadback,
+    ticker: "TEST",
+    driverModelUrl: readback.spreadsheetUrl,
+    readback,
+  }), /deliveryBinding differs from the verified Driver Sheet readback/i);
+
+  const driftedWrapper = { ...readback, readbackSha256: "f".repeat(64) };
+  assert.throws(() => validateDriverSheetReadbackBinding({
+    data,
+    ticker: "TEST",
+    driverModelUrl: readback.spreadsheetUrl,
+    readback: driftedWrapper,
+  }), /wrapper differs from its raw provider response hash/i);
+});
+
+test("packet 1.9 Site validation rejects drift in every Driver audit hash while legacy V2 stays unchanged", () => {
+  const base = researchOnlySnapshot();
+  upgradeSnapshotToV19(base);
+  base.analysisCoverage = coverageFor(base);
+  assert.deepEqual(Object.keys(base.audit.driverSheet).sort(), [
+    "deliveryBindingSha256", "economicModelSha256", "modelSha256", "readbackSha256",
+    "spreadsheetId", "url", "verifiedAt",
+  ]);
+  assert.doesNotThrow(() => validatePublishedReport(base, { mode: "research_only", expectedTicker: "TEST" }));
+
+  for (const field of ["economicModelSha256", "deliveryBindingSha256", "readbackSha256"]) {
+    const snapshot = structuredClone(base);
+    snapshot.audit.driverSheet[field] = "f".repeat(64);
+    assert.throws(
+      () => validatePublishedReport(snapshot, { mode: "research_only", expectedTicker: "TEST" }),
+      /audit\.driverSheet differs from the packet 1\.9 economic\/delivery binding/i,
+      field,
+    );
+  }
+
+  const legacy = genericV2Snapshot();
+  assert.equal(legacy.schemaVersion, "1.4");
+  assert.deepEqual(Object.keys(legacy.audit.driverSheet).sort(), ["modelSha256", "spreadsheetId", "url", "verifiedAt"]);
+  assert.doesNotThrow(() => validatePublishedReport(legacy, { mode: "full", expectedTicker: "TEST" }));
 });
 
 const genericDriverMutations = [

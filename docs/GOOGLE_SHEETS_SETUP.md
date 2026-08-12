@@ -1,5 +1,12 @@
 # Google Sheets setup
 
+The repository does not contain a Google capture client. Native creation and
+readback require an authenticated external capability. The unqualified public-v2
+release candidate can verify a hash-bound envelope around separately captured
+provider request/response bytes; it cannot manufacture those bytes, prove
+provider authenticity, or claim production authority. See
+[local orchestration](LOCAL_ORCHESTRATION.md#provider-readback-envelope).
+
 The repository creates and audits a local workbook, but a full release requires
 a native Google Sheet and a successful readback. Google access is supplied by
 the operator through Codex; it is not bundled with the repository.
@@ -38,7 +45,7 @@ yourself afterward.
 
 ## What the workflow does
 
-For the main model, the workflow:
+For a run without Business Drivers V2, the workflow:
 
 1. freezes and hashes the canonical research packet;
 2. generates the fixed 14-tab workbook;
@@ -49,8 +56,26 @@ For the main model, the workflow:
    and readback evidence to the run; and
 7. allows Sites rendering only after verification succeeds.
 
-For Business Drivers V2, it repeats the relevant creation and readback gates on
-a separate editable Driver Sheet.
+When packet 1.9 contains validated Business Drivers V2, the order is
+intentionally stricter:
+
+1. freeze the economic Driver model and hash without external delivery
+   identity;
+2. build and directly audit the local 9-tab Driver XLSX;
+3. record its byte hash as `driverWorkbookSha256` and the compatibility
+   `sourceWorkbookSha256` (never the main-workbook hash);
+4. create the native Driver Sheet and read back the audit-derived tabs,
+   literal/formula policies, formulas, values, and checks;
+5. add the verified Driver delivery binding to the final canonical packet;
+6. generate and audit the fixed 14-tab main workbook from that final packet;
+7. create and verify the native main Sheet; and
+8. allow Sites rendering only after every required Sheet is verified.
+
+The 9-tab XLSX cannot contain its own byte hash: the audit computes that hash
+only after export. Native observations prove the imported model surface; the
+separate local artifact hash proves which XLSX bytes were supplied to the
+external adapter. A declared coverage gap does not require or permit a
+placeholder Driver Sheet.
 
 ## What does not count
 

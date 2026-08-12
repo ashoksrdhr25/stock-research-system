@@ -8,19 +8,22 @@ reader views are derived from that packet and verified against it.
 
 ```mermaid
 flowchart LR
-  A["Primary sources and market evidence"] --> B["Canonical research packet"]
-  B --> C["Audited workbook"]
-  C --> D["Verified native Google Sheet"]
-  B --> E["Optional Business Drivers model"]
-  E --> F["Verified native Driver Sheet"]
-  B --> G["Sites snapshot"]
-  D --> G
-  F -. "when required" .-> G
-  G --> H["Private deployed report"]
-  R["Research-run manifest"] --- B
+  A["Primary sources and market evidence"] --> B["Packet 1.9 economic draft"]
+  B --> C["Audited 9-tab Driver XLSX"]
+  C --> D["Verified native Driver Sheet"]
+  D --> E["Delivery-bound final canonical packet"]
+  B -. "no Driver V2" .-> E
+  E --> F["Audited 14-tab main workbook"]
+  F --> G["Verified native main Sheet"]
+  E --> H["Sites snapshot"]
+  D -. "when required" .-> H
+  G --> H
+  H --> I["Private deployed report"]
+  R["Research-run manifest"] --- C
   R --- D
-  R --- F
-  R --- H
+  R --- E
+  R --- G
+  R --- I
 ```
 
 The manifest binds the exact packet, workbook audit, Sheet readbacks, Sites
@@ -42,6 +45,15 @@ The bundled `no-ai-slop` subset is third-party MIT software; see
 Google Drive/Sheets, and Sites building/hosting remain external Codex workflows
 or authenticated connectors. The repository neither installs nor authorizes
 them.
+
+The unqualified public-v2 release-candidate tree adds packet 1.9 completeness, deterministic fragment
+assembly, local start/status/resume orchestration, an executable Driver
+workbook-model DAG, and external-provider readback envelopes. These local
+tools never grant or emulate provider access and have no production authority
+until rubric canaries and live end-to-end runs pass. Stable tag `v1.0.0`
+remains the production default. Experimental V15 remains frozen on the
+pre-public-v2 stable tree and does not inherit these controls until a separate
+rebase and qualification.
 
 ## Component responsibilities
 
@@ -78,6 +90,11 @@ The workflow discovers the newest same-ticker manifest before creating a run.
 It resumes a nonterminal run unless scope materially changed and refuses an
 accidental duplicate. A change after completion creates a new immutable run
 with explicit lineage; it does not overwrite the old release.
+
+Explicitly authorized public-v2 canary manifests declare the immutable release contract
+`public-stock-research-v2`; reaching `local_built` under that contract requires
+canonical packet 1.9. Older preserved runs without the marker keep their
+originating contract and are not silently upgraded.
 
 ## Valued and research-only branches
 
@@ -122,9 +139,19 @@ sentinel ranges. An uploaded spreadsheet that was not read back does not satisfy
 the release.
 
 When Business Drivers V2 exists, its editable formula model is a separate native
-Driver Sheet with its own hash and readback. It is linked to valuation only when
-the canonical packet contains an exact reconciled handoff; otherwise it remains
+Driver Sheet with its own hash and readback. The economic model is frozen first;
+the 9-tab Driver XLSX is then audited and delivered before the external binding
+is added to the final canonical packet. Only that delivery-bound packet may
+produce the 14-tab main workbook. The Driver model is linked to valuation only
+when the packet contains an exact reconciled handoff; otherwise it remains
 clearly supplemental.
+
+The local Driver workbook and its direct XLSX audit are bound at
+`local_built` as `driverWorkbook` and `driverWorkbookAudit`. The external
+`driverSheetReadback` is added only after the authenticated native-Sheet step;
+these artifact roles cannot substitute for one another. The audit freezes the
+exact tabs, literal/formula policy, formulas, and values the provider readback
+must observe.
 
 ## Sites integrity
 

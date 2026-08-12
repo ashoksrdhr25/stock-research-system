@@ -9,6 +9,7 @@ claimed handoff into canonical valuation.
 
 from __future__ import annotations
 
+import calendar
 import copy
 import hashlib
 import json
@@ -18,9 +19,12 @@ from collections import Counter
 from datetime import date, datetime
 from typing import Any, Iterable
 
+from workbook_model import validate_and_evaluate as validate_and_evaluate_workbook_model
+
 
 BUSINESS_DRIVERS_V1 = "business-drivers-v1"
 BUSINESS_DRIVERS_V2 = "business-drivers-v2"
+ENHANCED_PACKET_VERSION = (1, 9, 0)
 
 EVIDENCE_CLASSES = {
     "reported",
@@ -82,6 +86,8 @@ VALIDATION_OVERCLAIM_RE = re.compile(
     r"\bvalidation\s+(?:is\s+)?complete\b",
     re.I,
 )
+DISCLOSURE_STATUSES = {"modeled", "insufficient_disclosure", "not_applicable"}
+DISCLOSURE_MATERIALITIES = {"material", "supporting", "not_material"}
 
 
 class BusinessDriversError(ValueError):
@@ -123,6 +129,77 @@ def _parse_timestamp_date(value: Any) -> date | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
     except ValueError:
         return None
+
+
+def _version_tuple(value: Any) -> tuple[int, int, int]:
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", str(value or ""))
+    if not match:
+        return (0, 0, 0)
+    return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+
+
+def _enhanced_contract_required(packet_version: str | None) -> bool:
+    return _version_tuple(packet_version) >= ENHANCED_PACKET_VERSION
+
+
+def _uses_economic_hash(value: dict[str, Any]) -> bool:
+    return any(
+        field in value
+        for field in (
+            "economicModelSha256",
+            "forecastHorizon",
+            "disclosureInventory",
+            "workbookModel",
+            "deliveryBinding",
+            "deliveryBindingSha256",
+        )
+    )
+
+
+def _add_calendar_months(value: date, months: int) -> date:
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _deterministic_hash(value: Any, *, path: str) -> str:
+    try:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise BusinessDriversError(f"{path} is not canonical JSON") from exc
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def derive_delivery_binding_sha256(value: dict[str, Any]) -> str:
+    """Hash only external delivery identity/evidence, never economic inputs."""
+
+    binding = value.get("deliveryBinding")
+    if not isinstance(binding, dict):
+        raise BusinessDriversError("businessDrivers.deliveryBinding must be an object")
+    return _deterministic_hash(binding, path="businessDrivers.deliveryBinding")
+
+
+def derive_economic_model_sha256(value: dict[str, Any]) -> str:
+    """Hash economic content while excluding every delivery identity field."""
+
+    payload = copy.deepcopy(value)
+    for field in (
+        "modelSha256",
+        "economicModelSha256",
+        "deliveryBinding",
+        "deliveryBindingSha256",
+        "googleSheetUrl",
+    ):
+        payload.pop(field, None)
+    return _deterministic_hash(payload, path="businessDrivers")
 
 
 def _check_keys(
@@ -211,10 +288,12 @@ def _resolve_json_pointer(root: Any, pointer: Any) -> tuple[bool, Any]:
 
 
 def derive_business_drivers_sha256(value: dict[str, Any]) -> str:
-    """Return SHA-256 over deterministic JSON without the self-hash field."""
+    """Return the deterministic legacy or delivery-independent economic hash."""
 
     payload = copy.deepcopy(value)
     payload.pop("modelSha256", None)
+    if _uses_economic_hash(value):
+        return derive_economic_model_sha256(value)
     try:
         encoded = json.dumps(
             payload,
@@ -265,6 +344,7 @@ def validate_business_drivers(
     valuation_model: dict[str, Any] | None = None,
     decision: dict[str, Any] | None = None,
     research_date: str | None = None,
+    packet_version: str | None = None,
 ) -> list[str]:
     """Return deterministic errors for an optional Business Drivers payload."""
 
@@ -274,18 +354,26 @@ def validate_business_drivers(
     if not isinstance(value, dict):
         return ["businessDrivers must be an object"]
     if value.get("modelVersion") == BUSINESS_DRIVERS_V1:
-        return _validate_v1(value)
+        errors = _validate_v1(value)
+        if _enhanced_contract_required(packet_version):
+            errors.append(
+                "packetVersion 1.9+ Business Drivers must use business-drivers-v2"
+            )
+        return errors
     if value.get("modelVersion") != BUSINESS_DRIVERS_V2:
         return [
             "businessDrivers.modelVersion must be business-drivers-v1 or business-drivers-v2"
         ]
 
     errors: list[str] = []
+    enhanced_required = _enhanced_contract_required(packet_version)
+    enhanced = enhanced_required or _uses_economic_hash(value)
     _check_keys(
         value,
         {
             "modelVersion",
             "modelSha256",
+            "economicModelSha256",
             "modelAsOfDate",
             "decisionAsOfDate",
             "modelStatus",
@@ -294,8 +382,13 @@ def validate_business_drivers(
             "summary",
             "evidenceBoundary",
             "googleSheetUrl",
+            "deliveryBinding",
+            "deliveryBindingSha256",
             "archetype",
             "forecastPeriods",
+            "forecastHorizon",
+            "disclosureInventory",
+            "workbookModel",
             "decisionIntegration",
             "modules",
             "drivers",
@@ -323,6 +416,18 @@ def validate_business_drivers(
                 errors.append("businessDrivers.modelSha256 does not recalculate")
         except BusinessDriversError as exc:
             errors.append(str(exc))
+    if enhanced:
+        economic_hash = value.get("economicModelSha256")
+        if not (isinstance(economic_hash, str) and HEX64_RE.fullmatch(economic_hash)):
+            errors.append("businessDrivers.economicModelSha256 is invalid")
+        elif economic_hash != model_hash:
+            errors.append(
+                "businessDrivers.economicModelSha256 must equal modelSha256"
+            )
+        if "googleSheetUrl" in value:
+            errors.append(
+                "enhanced businessDrivers must keep Google Sheet identity in deliveryBinding"
+            )
 
     model_date = _parse_date(value.get("modelAsOfDate"))
     decision_date = _parse_date(value.get("decisionAsOfDate"))
@@ -397,6 +502,148 @@ def validate_business_drivers(
     elif len(periods) != len(set(periods)):
         errors.append("businessDrivers.forecastPeriods contains duplicates")
     period_set = set(periods)
+
+    if enhanced:
+        horizon = value.get("forecastHorizon")
+        if not isinstance(horizon, dict):
+            errors.append("businessDrivers.forecastHorizon must be an object")
+        else:
+            _check_keys(
+                horizon,
+                {
+                    "startDate",
+                    "endDate",
+                    "horizonMonths",
+                    "coveredPeriodIds",
+                    "rationale",
+                },
+                "businessDrivers.forecastHorizon",
+                errors,
+            )
+            required_horizon_fields = {
+                "startDate",
+                "endDate",
+                "horizonMonths",
+                "coveredPeriodIds",
+                "rationale",
+            }
+            missing_horizon_fields = required_horizon_fields - set(horizon)
+            if missing_horizon_fields:
+                errors.append(
+                    "businessDrivers.forecastHorizon is missing fields: "
+                    f"{sorted(missing_horizon_fields)}"
+                )
+            start_date = _parse_date(horizon.get("startDate"))
+            end_date = _parse_date(horizon.get("endDate"))
+            months = horizon.get("horizonMonths")
+            if start_date is None:
+                errors.append("businessDrivers.forecastHorizon.startDate must be an ISO date")
+            if end_date is None:
+                errors.append("businessDrivers.forecastHorizon.endDate must be an ISO date")
+            if start_date and decision_date and start_date != decision_date:
+                errors.append(
+                    "businessDrivers.forecastHorizon.startDate must equal decisionAsOfDate"
+                )
+            if not isinstance(months, int) or isinstance(months, bool) or not 12 <= months <= 18:
+                errors.append(
+                    "businessDrivers.forecastHorizon.horizonMonths must be an integer from 12 through 18"
+                )
+            elif start_date and end_date and end_date != _add_calendar_months(start_date, months):
+                errors.append(
+                    "businessDrivers.forecastHorizon.endDate does not match its calendar-month declaration"
+                )
+            covered_periods = _ids(
+                horizon.get("coveredPeriodIds"),
+                path="businessDrivers.forecastHorizon.coveredPeriodIds",
+                errors=errors,
+                lookup=period_set,
+            )
+            if set(covered_periods) != period_set:
+                errors.append(
+                    "businessDrivers.forecastHorizon.coveredPeriodIds must cover every forecastPeriod"
+                )
+            if not _nonblank(horizon.get("rationale")):
+                errors.append("businessDrivers.forecastHorizon.rationale must be nonblank")
+
+        delivery = value.get("deliveryBinding")
+        if delivery is not None:
+            if not isinstance(delivery, dict):
+                errors.append("businessDrivers.deliveryBinding must be an object")
+            else:
+                required_delivery_fields = {
+                    "economicModelSha256",
+                    "spreadsheetId",
+                    "googleSheetUrl",
+                    "verifiedAt",
+                    "readbackSha256",
+                }
+                allowed_delivery_fields = required_delivery_fields | {
+                    "sourceWorkbookSha256"
+                }
+                _check_keys(
+                    delivery,
+                    allowed_delivery_fields,
+                    "businessDrivers.deliveryBinding",
+                    errors,
+                )
+                missing_delivery_fields = required_delivery_fields - set(delivery)
+                if missing_delivery_fields:
+                    errors.append(
+                        "businessDrivers.deliveryBinding is missing fields: "
+                        f"{sorted(missing_delivery_fields)}"
+                    )
+                if delivery.get("economicModelSha256") != value.get("economicModelSha256"):
+                    errors.append(
+                        "businessDrivers.deliveryBinding.economicModelSha256 differs from the economic model"
+                    )
+                spreadsheet_id = delivery.get("spreadsheetId")
+                if not _nonblank(spreadsheet_id):
+                    errors.append(
+                        "businessDrivers.deliveryBinding.spreadsheetId must be nonblank"
+                    )
+                sheet_url = delivery.get("googleSheetUrl")
+                match = re.match(
+                    r"^https://docs\.google\.com/spreadsheets/d/([^/]+)",
+                    str(sheet_url or ""),
+                )
+                if match is None:
+                    errors.append(
+                        "businessDrivers.deliveryBinding.googleSheetUrl must be a native Google Sheets URL"
+                    )
+                elif spreadsheet_id != match.group(1):
+                    errors.append(
+                        "businessDrivers.deliveryBinding spreadsheetId differs from googleSheetUrl"
+                    )
+                if _parse_timestamp_date(delivery.get("verifiedAt")) is None:
+                    errors.append(
+                        "businessDrivers.deliveryBinding.verifiedAt must be an ISO date or timestamp"
+                    )
+                for hash_field in ("readbackSha256", "sourceWorkbookSha256"):
+                    if hash_field in delivery and not (
+                        isinstance(delivery.get(hash_field), str)
+                        and HEX64_RE.fullmatch(delivery[hash_field])
+                    ):
+                        errors.append(
+                            f"businessDrivers.deliveryBinding.{hash_field} is invalid"
+                        )
+                delivery_hash = value.get("deliveryBindingSha256")
+                if not (
+                    isinstance(delivery_hash, str)
+                    and HEX64_RE.fullmatch(delivery_hash)
+                ):
+                    errors.append("businessDrivers.deliveryBindingSha256 is invalid")
+                else:
+                    try:
+                        if delivery_hash != derive_delivery_binding_sha256(value):
+                            errors.append(
+                                "businessDrivers.deliveryBindingSha256 does not recalculate"
+                            )
+                    except BusinessDriversError as exc:
+                        errors.append(str(exc))
+        elif "deliveryBindingSha256" in value:
+            errors.append(
+                "businessDrivers.deliveryBindingSha256 requires deliveryBinding"
+            )
 
     modules = value.get("modules")
     module_by_id: dict[str, dict[str, Any]] = {}
@@ -518,6 +765,146 @@ def validate_business_drivers(
         for driver_id in module.get("driverIds", []) if isinstance(module.get("driverIds"), list) else []:
             if driver_id not in driver_by_id:
                 errors.append(f"businessDrivers module {module_id} references unknown driver {driver_id}")
+
+    if enhanced:
+        inventory = value.get("disclosureInventory")
+        inventory_by_lens: dict[str, list[dict[str, Any]]] = {
+            lens: [] for lens in LENS_IDS
+        }
+        mechanism_ids: set[str] = set()
+        driver_inventory_counts: Counter[str] = Counter()
+        if not isinstance(inventory, list) or not inventory:
+            errors.append(
+                "businessDrivers.disclosureInventory must be a non-empty array"
+            )
+            inventory = []
+        for index, item in enumerate(inventory):
+            path = f"businessDrivers.disclosureInventory[{index}]"
+            if not isinstance(item, dict):
+                errors.append(f"{path} must be an object")
+                continue
+            required_inventory_fields = {
+                "mechanismId",
+                "lens",
+                "label",
+                "materiality",
+                "status",
+                "rationale",
+                "sourceIds",
+                "driverIds",
+            }
+            _check_keys(item, required_inventory_fields, path, errors)
+            missing_inventory_fields = required_inventory_fields - set(item)
+            if missing_inventory_fields:
+                errors.append(
+                    f"{path} is missing fields: {sorted(missing_inventory_fields)}"
+                )
+            mechanism_id = item.get("mechanismId")
+            if not _nonblank(mechanism_id):
+                errors.append(f"{path}.mechanismId must be nonblank")
+            elif mechanism_id in mechanism_ids:
+                errors.append(
+                    f"businessDrivers.disclosureInventory duplicates {mechanism_id}"
+                )
+            else:
+                mechanism_ids.add(mechanism_id)
+            lens = item.get("lens")
+            if lens not in LENS_IDS:
+                errors.append(f"{path}.lens is invalid")
+            else:
+                inventory_by_lens[lens].append(item)
+            status = item.get("status")
+            materiality = item.get("materiality")
+            if status not in DISCLOSURE_STATUSES:
+                errors.append(f"{path}.status is invalid")
+            if materiality not in DISCLOSURE_MATERIALITIES:
+                errors.append(f"{path}.materiality is invalid")
+            if status == "not_applicable":
+                if materiality != "not_material":
+                    errors.append(
+                        f"{path}.materiality must be not_material when status is not_applicable"
+                    )
+            elif status in {"modeled", "insufficient_disclosure"} and materiality == "not_material":
+                errors.append(
+                    f"{path}.materiality cannot be not_material when status is {status}"
+                )
+            for field in ("label", "rationale"):
+                if not _nonblank(item.get(field)):
+                    errors.append(f"{path}.{field} must be nonblank")
+            source_ids = _ids(
+                item.get("sourceIds"),
+                path=f"{path}.sourceIds",
+                errors=errors,
+                lookup=source_by_id,
+                nonempty=status != "not_applicable",
+            )
+            item_driver_ids = _ids(
+                item.get("driverIds"),
+                path=f"{path}.driverIds",
+                errors=errors,
+                lookup=driver_by_id,
+                nonempty=status == "modeled",
+            )
+            if status != "modeled" and item_driver_ids:
+                errors.append(
+                    f"{path}.driverIds must be empty when status is {status}"
+                )
+            if status == "not_applicable" and source_ids:
+                # Sources may document a non-applicability conclusion, so this is
+                # allowed and remains outside the minimum-content heuristic.
+                pass
+            for driver_id in item_driver_ids:
+                driver_inventory_counts[driver_id] += 1
+                driver = driver_by_id.get(driver_id)
+                module = module_by_id.get(driver.get("moduleId")) if driver else None
+                if module is not None and module.get("lens") != lens:
+                    errors.append(
+                        f"{path}.driverIds contains {driver_id} from a different operating lens"
+                    )
+        for lens in sorted(LENS_IDS):
+            rows = inventory_by_lens[lens]
+            if not rows:
+                errors.append(
+                    f"businessDrivers.disclosureInventory omits operating lens {lens}"
+                )
+                continue
+            module = module_by_lens.get(lens, {})
+            module_status = module.get("status")
+            statuses = {row.get("status") for row in rows}
+            if module_status == "modeled" and "modeled" not in statuses:
+                errors.append(
+                    f"businessDrivers disclosure inventory for modeled lens {lens} has no modeled mechanism"
+                )
+            if module_status == "insufficient_disclosure" and statuses != {
+                "insufficient_disclosure"
+            }:
+                errors.append(
+                    f"businessDrivers disclosure inventory for lens {lens} conflicts with insufficient_disclosure module"
+                )
+            if module_status == "not_applicable" and statuses != {"not_applicable"}:
+                errors.append(
+                    f"businessDrivers disclosure inventory for lens {lens} conflicts with not_applicable module"
+                )
+        missing_driver_coverage = sorted(
+            driver_id
+            for driver_id in driver_by_id
+            if driver_inventory_counts[driver_id] == 0
+        )
+        duplicate_driver_coverage = sorted(
+            driver_id
+            for driver_id, count in driver_inventory_counts.items()
+            if count > 1
+        )
+        if missing_driver_coverage:
+            errors.append(
+                "businessDrivers disclosure inventory does not cover drivers "
+                f"{missing_driver_coverage}"
+            )
+        if duplicate_driver_coverage:
+            errors.append(
+                "businessDrivers disclosure inventory covers drivers more than once "
+                f"{duplicate_driver_coverage}"
+            )
 
     kpis = value.get("kpis")
     kpi_by_id: dict[str, dict[str, Any]] = {}
@@ -860,6 +1247,33 @@ def validate_business_drivers(
     for primary_id in primary_sum_parent_ids:
         if not any(metric_id == primary_id for metric_id, _ in base_keys):
             errors.append(f"businessDrivers base scenario omits primary forecast series {primary_id}")
+    if enhanced:
+        workbook_errors, _ = validate_and_evaluate_workbook_model(
+            value.get("workbookModel"), value
+        )
+        errors.extend(workbook_errors)
+        workbook_model = value.get("workbookModel")
+        if isinstance(workbook_model, dict):
+            for index, node in enumerate(
+                workbook_model.get("nodes", [])
+                if isinstance(workbook_model.get("nodes"), list)
+                else []
+            ):
+                if not isinstance(node, dict):
+                    continue
+                if node.get("period") not in period_set:
+                    errors.append(
+                        f"workbookModel.nodes[{index}].period is not in forecastPeriods"
+                    )
+                for source_id in (
+                    node.get("sourceIds", [])
+                    if isinstance(node.get("sourceIds"), list)
+                    else []
+                ):
+                    if source_id not in source_by_id:
+                        errors.append(
+                            f"workbookModel.nodes[{index}].sourceIds has unresolved ID {source_id}"
+                        )
 
     sensitivity_driver_coverage: set[str] = set()
     sensitivity_ids: set[str] = set()
@@ -1437,6 +1851,7 @@ def normalize_business_drivers(
     valuation_model: dict[str, Any] | None = None,
     decision: dict[str, Any] | None = None,
     research_date: str | None = None,
+    packet_version: str | None = None,
 ) -> dict[str, Any]:
     """Copy and hash-bind V2, preserving historical V1 bytes."""
 
@@ -1445,12 +1860,33 @@ def normalize_business_drivers(
     out = copy.deepcopy(value)
     if out.get("modelVersion") == BUSINESS_DRIVERS_V2:
         supplied_hash = out.get("modelSha256")
+        supplied_economic_hash = out.get("economicModelSha256")
+        supplied_delivery_hash = out.get("deliveryBindingSha256")
         expected_hash = derive_business_drivers_sha256(out)
         if supplied_hash is not None and supplied_hash != expected_hash:
             raise BusinessDriversError(
                 "businessDrivers.modelSha256 conflicts with deterministic payload hash"
             )
         out["modelSha256"] = expected_hash
+        if _enhanced_contract_required(packet_version) or _uses_economic_hash(out):
+            if (
+                supplied_economic_hash is not None
+                and supplied_economic_hash != expected_hash
+            ):
+                raise BusinessDriversError(
+                    "businessDrivers.economicModelSha256 conflicts with deterministic payload hash"
+                )
+            out["economicModelSha256"] = expected_hash
+            if "deliveryBinding" in out:
+                expected_delivery_hash = derive_delivery_binding_sha256(out)
+                if (
+                    supplied_delivery_hash is not None
+                    and supplied_delivery_hash != expected_delivery_hash
+                ):
+                    raise BusinessDriversError(
+                        "businessDrivers.deliveryBindingSha256 conflicts with deterministic delivery hash"
+                    )
+                out["deliveryBindingSha256"] = expected_delivery_hash
     errors = validate_business_drivers(
         out,
         sources=sources,
@@ -1459,6 +1895,7 @@ def normalize_business_drivers(
         valuation_model=valuation_model,
         decision=decision,
         research_date=research_date,
+        packet_version=packet_version,
     )
     if errors:
         raise BusinessDriversError("; ".join(errors))

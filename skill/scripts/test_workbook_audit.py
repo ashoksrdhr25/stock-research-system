@@ -38,6 +38,7 @@ from audit_stock_research_workbook import (  # noqa: E402
     _number,
     _required_formula_contract,
     audit_workbook,
+    expected_analysis_coverage_cells,
 )
 
 
@@ -197,6 +198,35 @@ def research_only_canonical_fixture() -> dict:
     return canonical
 
 
+def analysis_coverage_canonical_fixture() -> dict:
+    canonical = canonical_fixture()
+    canonical["packetVersion"] = "1.9"
+    canonical["sources"] = [{"id": "SRC-FIN-1"}]
+    canonical["analysisCoverage"] = {
+        family: {
+            "status": "insufficient_disclosure",
+            "materiality": "material",
+            "rationale": f"The {family} evidence was checked but remains incomplete.",
+            "sourceIds": ["SRC-FIN-1"],
+            "knownOmissions": [f"Missing complete {family} evidence."],
+            "readerImplication": f"Treat {family} conclusions as an explicit evidence gap.",
+        }
+        for family in (
+            "financials",
+            "earnings_catalysts",
+            "balance_sheet",
+            "market_landscape",
+            "competition",
+            "game_theory",
+            "social_customer_evidence",
+            "business_drivers",
+            "gtm",
+            "leadership",
+        )
+    }
+    return canonical
+
+
 def _cell(ref: str, value=None, *, formula: str | None = None, style: int = 0) -> ET.Element:
     attributes = {"r": ref}
     if style:
@@ -309,6 +339,7 @@ def write_workbook(
     stale_blank_derived_ref: str | None = None,
     missing_populated_derived_ref: str | None = None,
     summary_model_formula_mismatch_ref: str | None = None,
+    analysis_coverage_mismatch: bool = False,
 ) -> None:
     formulas = _required_formula_contract()
     canonical = copy.deepcopy(canonical or canonical_fixture())
@@ -356,6 +387,11 @@ def write_workbook(
             }
         )
     workbook_cells: dict[str, list[ET.Element]] = {name: [] for name in REQUIRED_TABS}
+    for location, value in expected_analysis_coverage_cells(canonical).items():
+        sheet_name, ref = location.split("!", 1)
+        if analysis_coverage_mismatch and ref == "B28":
+            value = "complete"
+        workbook_cells[sheet_name].append(_cell(ref, value))
     if optional_formula_without_cache:
         workbook_cells["Summary"].append(_cell("A1", None, formula='=IF(TRUE,"","")'))
     summary_formula = (
@@ -718,6 +754,21 @@ class WorkbookAuditTests(unittest.TestCase):
         self.assertEqual(6, len(report["freeCashFlowChecks"]))
         self.assertTrue(
             all(row["fcf"] == row["expectedFcf"] for row in report["freeCashFlowChecks"])
+        )
+
+    def test_analysis_coverage_cells_are_exact_and_tamper_evident(self) -> None:
+        canonical = analysis_coverage_canonical_fixture()
+        report = self.audit(canonical=canonical)
+        self.assertTrue(report["pass"], report["failures"])
+        self.assertEqual(
+            expected_analysis_coverage_cells(canonical),
+            report["analysisCoverageCells"],
+        )
+        tampered = self.audit(canonical=canonical, analysis_coverage_mismatch=True)
+        self.assertFalse(tampered["pass"])
+        self.assertIn(
+            "workbook_analysis_coverage_cell_mismatch",
+            self.failure_codes(tampered),
         )
 
     def test_fixed_decision_text_cells_must_match_canonical(self) -> None:

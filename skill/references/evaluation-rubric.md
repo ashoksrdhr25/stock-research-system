@@ -27,7 +27,16 @@ monitoring-only. Add continuity tests for same-ticker resume in a new task,
 duplicate-active-run refusal, delivery-target binding, and the first-line
 incomplete-delivery handoff.
 
-Use two anonymous frontier evaluators. Adjudicate recommendation/2x/technical verdict disagreement or total-score differences above eight points. Give a fresh reader a ten-question comprehension test.
+Public-v2 qualification additionally uses a profitable high-margin
+research-only canary and a limited-disclosure negative control. The former must
+accept `reported_operating_margin_above_policy_maximum` as controlled policy
+evidence while retaining the complete nonvaluation dossier; the latter must
+show explicit disclosure gaps rather than pass through empty arrays. Run
+valued and research-only populated routes from fresh clones with the same model,
+reasoning effort, and frozen source bundle. Existing valued packets must remain
+validation-compatible and numerically unchanged.
+
+Use two anonymous frontier evaluators. Adjudicate recommendation/2x/technical verdict disagreement or total-score differences above eight points. Give a fresh reader the twelve-question comprehension test below.
 
 ## Deterministic hard gates
 
@@ -42,7 +51,7 @@ Run the manifest validator and mutation suite before semantic scoring. Any deter
 - a missing or unresolved `listedInstrument`, primary IDs outside its source set,
   decision/technical instrument mismatch, or ADR vehicle prose that omits the
   ticker or ADR identity;
-- a pre-1.3 preserved historical packet or a new full release below V1.5,
+- a pre-1.3 preserved historical packet or a new public-v2 release below V1.9,
   non-six-column Financial History, missing or
   unsupported metric, producer-supplied FCF, populated metric without resolvable
   source IDs, or LTM Revenue/Operating Income/Diluted Shares value or source-set
@@ -56,6 +65,21 @@ Run the manifest validator and mutation suite before semantic scoring. Any deter
   without sample and limitation disclosure; market size presented without a
   `reported`, `triangulated`, or `not_estimated` boundary; or a leadership
   challenge without exactly one controlled assessment and monitoring link;
+- a packet V1.9+ missing any of the ten exact `analysisCoverage` families; an
+  unresolved coverage source; `complete`/`partial_with_explicit_gaps` without a
+  populated canonical surface; a partial/disclosure-limited state without
+  named omissions and reader implication; `not_applicable` on a populated or
+  material family; or any main-Sheet/Sites/ResearchRun coverage binding that is
+  not exact-equal to canonical;
+- a packet V1.9 missing Executive Summary; GTM or Leadership absent under
+  `complete`/`partial_with_explicit_gaps`; present under `not_applicable`; a
+  summary carrying GTM/Leadership IDs for an absent rich view; or a Site that
+  omits the corresponding navigable rich-or-gap route or drifts any present
+  view from canonical;
+- a packet V1.9 main workbook without the physical ten-row `Sources & Audit`
+  ledger, a workbook audit without `analysisCoverageCells`, a native-Sheet
+  readback that does not exact-match those cells, or a Sites snapshot whose
+  `/analysisCoverage` object does not exact-match canonical;
 - technical bridge targets;
 - unsupported model changes;
 - duplicate economic effects;
@@ -72,6 +96,18 @@ Run the manifest validator and mutation suite before semantic scoring. Any deter
   or `audit.driverSheet` binding; a Driver Sheet model/source-workbook hash
   mismatch; or a final Sites snapshot generated before either required Sheet
   verification;
+- a packet V1.9 Business Drivers payload without a declared 12–18 month
+  horizon covering every forecast period, without a disclosure inventory that
+  disposes every material operating mechanism, or with modeled drivers absent
+  from that inventory; do not replace these semantic requirements with fixed
+  KPI, row, source, or word counts;
+- a packet V1.9 Business Drivers payload presented as editable without the
+  authoritative workbook-model graph; unsupported formula syntax, unresolved
+  or repeated node references, a cycle, nonfinite evaluation, or missing/
+  duplicate/mismatched base or scenario coordinate binding;
+- an economic model hash that changes when only Sheet delivery changes, a
+  delivery binding whose independent hash does not recalculate, or a Driver
+  Sheet/readback that does not bind both hashes;
 - driver revenue or gross-profit series that do not reconcile by period, or a
   product, channel, partner, or migration transfer that is counted as additive
   revenue; product/channel allocation without `aggregationRole: allocation`
@@ -187,6 +223,15 @@ fixed sentence counts, expected conclusions, or gold-answer phrase matching.
 
 ### Business Drivers V2 when present
 
+- For packet V1.9, require a source-supported 12–18 month horizon and a
+  disclosure inventory that covers every material operating mechanism or
+  states the exact disclosure gap. Judge coverage relative to the company's
+  disclosed economic machine; do not reward or punish an arbitrary number of
+  rows, KPIs, sources, or words.
+- Recalculate the executable `workbookModel` through the same authoritative
+  runtime used by the builder. Require editable inputs, acyclic constrained
+  formulas, and exact full-precision base and scenario output bindings. Keep
+  economic and delivery hashes independent and verify both downstream.
 - Select `archetype.primary` and any `archetype.secondary[]` values from the
   company's actual economic engine and explain the choice. Include exactly one
   `modules[]` disposition for each lens: `demand`, `capacity`, `product`,

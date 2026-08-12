@@ -165,7 +165,7 @@ export function BusinessDriversReportV2({ report, model }: { report: StockResear
               <i aria-hidden="true">→</i>
               <div><span>02 · Drivers</span><strong>What must be true</strong><small>Operating mechanics, evidence and sensitivities</small></div>
               <i aria-hidden="true">→</i>
-              <Link href={`/research/${report.identity.ticker}?view=investment`}><span>03 · {report.publication.mode === "research_only" ? "Conclusion" : "Investment"}</span><strong>{report.publication.mode === "research_only" ? "Why valuation is unavailable" : "What changes the action"}</strong><small>{report.publication.mode === "research_only" ? "Policy boundary, evidence and next review" : "Valuation inputs, triggers and falsifiers"}</small></Link>
+              <Link href={`/research/${report.identity.ticker}?view=investment`}><span>03 · Investment Memo</span><strong>{report.publication.mode === "research_only" ? "Evidence, risks and valuation boundary" : "What changes the action"}</strong><small>{report.publication.mode === "research_only" ? "Full non-valuation dossier and next review" : "Valuation inputs, triggers and falsifiers"}</small></Link>
             </div>
             <div className="drivers-evidence-boundary"><strong>Evidence boundary</strong><p>{model.evidenceBoundary}</p><code>{model.modelSha256}</code></div>
           </section>
@@ -252,7 +252,7 @@ export function BusinessDriversReportV2({ report, model }: { report: StockResear
               <p>{model.investmentHandoff.boundary.investmentImplication}</p>
               <p><strong>Informs:</strong> {model.decisionIntegration.informs.join(" · ")}</p>
               <p><strong>Does not change:</strong> {model.decisionIntegration.doesNotChange.join(" · ")}</p>
-              <Link href={`/research/${report.identity.ticker}?view=investment`}>Open {report.publication.mode === "research_only" ? "Research Conclusion" : "Investment Memo"} →</Link>
+              <Link href={`/research/${report.identity.ticker}?view=investment`}>Open {report.publication.mode === "research_only" ? "Evidence & Risk Dossier" : "Investment Memo"} →</Link>
             </div>
           </section>
         </main>

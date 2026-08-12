@@ -36,6 +36,7 @@
     "marketDataDate": {"$ref": "#/$defs/date"},
     "dataQuality": {"type": "string", "enum": ["complete", "partial", "blocked"]},
     "publication": {"$ref": "#/$defs/publication"},
+    "analysisCoverage": {"$ref": "#/$defs/analysisCoverage"},
     "sources": {
       "type": "array",
       "minItems": 1,
@@ -103,9 +104,11 @@
     "gtmMarket": {"$ref": "#/$defs/gtmMarket"},
     "leadershipExecution": {"$ref": "#/$defs/leadershipExecution"},
     "executiveSummary": {
-      "oneOf": [
+      "anyOf": [
         {"$ref": "#/$defs/executiveSummaryV1"},
         {"$ref": "#/$defs/executiveSummaryV2"},
+        {"$ref": "#/$defs/executiveSummaryV1Sparse"},
+        {"$ref": "#/$defs/executiveSummaryV2Sparse"},
         {
           "type": "object",
           "not": {
@@ -132,33 +135,205 @@
         }
       },
       "then": {
-        "required": ["executiveSummary", "gtmMarket", "leadershipExecution"],
         "properties": {
           "packetVersion": {"pattern": "^1\\.(?:[6-9]|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
           "valuationModel": {"$ref": "#/$defs/valuationModelResearchOnly"},
-          "decision": {"$ref": "#/$defs/decisionResearchOnly"},
-          "executiveSummary": {
-            "$ref": "#/$defs/executiveSummaryV2"
+          "decision": {"$ref": "#/$defs/decisionResearchOnly"}
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+              "required": ["packetVersion"]
+            },
+            "then": {
+              "required": ["executiveSummary"],
+              "properties": {"executiveSummary": {"$ref": "#/$defs/executiveSummaryV2Sparse"}}
+            },
+            "else": {
+              "required": ["executiveSummary", "gtmMarket", "leadershipExecution"],
+              "properties": {"executiveSummary": {"$ref": "#/$defs/executiveSummaryV2"}}
+            }
           }
-        }
+        ]
       },
       "else": {
         "properties": {
           "valuationModel": {"$ref": "#/$defs/valuationModel"},
-          "decision": {"$ref": "#/$defs/decision"},
-          "executiveSummary": {
-            "oneOf": [
-              {"$ref": "#/$defs/executiveSummaryV1"},
-              {
-                "type": "object",
-                "not": {
-                  "properties": {
-                    "version": {"enum": ["executive-summary-v1", "executive-summary-v2"]}
-                  },
-                  "required": ["version"]
+          "decision": {"$ref": "#/$defs/decision"}
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+              "required": ["packetVersion"]
+            },
+            "then": {
+              "required": ["executiveSummary"],
+              "properties": {"executiveSummary": {"$ref": "#/$defs/executiveSummaryV1Sparse"}}
+            },
+            "else": {
+              "properties": {
+                "executiveSummary": {
+                  "oneOf": [
+                    {"$ref": "#/$defs/executiveSummaryV1"},
+                    {
+                      "type": "object",
+                      "not": {
+                        "properties": {"version": {"enum": ["executive-summary-v1", "executive-summary-v2"]}},
+                        "required": ["version"]
+                      }
+                    }
+                  ]
                 }
               }
-            ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {
+            "pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"
+          }
+        },
+        "required": ["packetVersion"]
+      },
+      "then": {"required": ["analysisCoverage"]}
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+          "analysisCoverage": {
+            "properties": {
+              "gtm": {"properties": {"status": {"enum": ["complete", "partial_with_explicit_gaps"]}}, "required": ["status"]}
+            },
+            "required": ["gtm"]
+          }
+        },
+        "required": ["packetVersion", "analysisCoverage"]
+      },
+      "then": {"required": ["gtmMarket"]}
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+          "analysisCoverage": {
+            "properties": {
+              "gtm": {"properties": {"status": {"const": "not_applicable"}}, "required": ["status"]}
+            },
+            "required": ["gtm"]
+          }
+        },
+        "required": ["packetVersion", "analysisCoverage"]
+      },
+      "then": {"not": {"required": ["gtmMarket"]}}
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+          "analysisCoverage": {
+            "properties": {
+              "leadership": {"properties": {"status": {"enum": ["complete", "partial_with_explicit_gaps"]}}, "required": ["status"]}
+            },
+            "required": ["leadership"]
+          }
+        },
+        "required": ["packetVersion", "analysisCoverage"]
+      },
+      "then": {"required": ["leadershipExecution"]}
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"},
+          "analysisCoverage": {
+            "properties": {
+              "leadership": {"properties": {"status": {"const": "not_applicable"}}, "required": ["status"]}
+            },
+            "required": ["leadership"]
+          }
+        },
+        "required": ["packetVersion", "analysisCoverage"]
+      },
+      "then": {"not": {"required": ["leadershipExecution"]}}
+    },
+    {
+      "if": {
+        "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+        "required": ["packetVersion", "gtmMarket"]
+      },
+      "then": {"properties": {"executiveSummary": {"properties": {"gtmTakeawayIds": {"minItems": 1}}}}},
+      "else": {
+        "if": {
+          "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+          "required": ["packetVersion"]
+        },
+        "then": {"properties": {"executiveSummary": {"properties": {"gtmTakeawayIds": {"maxItems": 0}}}}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+        "required": ["packetVersion", "leadershipExecution"]
+      },
+      "then": {"properties": {"executiveSummary": {"properties": {"leadershipChallengeIds": {"minItems": 1}}}}},
+      "else": {
+        "if": {
+          "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+          "required": ["packetVersion"]
+        },
+        "then": {"properties": {"executiveSummary": {"properties": {"leadershipChallengeIds": {"maxItems": 0}}}}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+        "required": ["packetVersion"],
+        "anyOf": [
+          {"required": ["businessDrivers"]},
+          {"required": ["gtmMarket"]},
+          {"required": ["leadershipExecution"]}
+        ]
+      },
+      "then": {"properties": {"executiveSummary": {"properties": {"watchReferences": {"minItems": 1}}}}},
+      "else": {
+        "if": {
+          "properties": {"packetVersion": {"pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"}},
+          "required": ["packetVersion"]
+        },
+        "then": {"properties": {"executiveSummary": {"properties": {"watchReferences": {"maxItems": 0}}}}}
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "packetVersion": {
+            "pattern": "^1\\.(?:9|[1-9][0-9]+)(?:\\.[0-9]+)?$"
+          }
+        },
+        "required": ["packetVersion", "businessDrivers"]
+      },
+      "then": {
+        "properties": {
+          "businessDrivers": {
+            "required": [
+              "modelVersion",
+              "modelSha256",
+              "economicModelSha256",
+              "forecastHorizon",
+              "disclosureInventory",
+              "workbookModel"
+            ],
+            "properties": {
+              "modelVersion": {"const": "business-drivers-v2"}
+            },
+            "not": {"required": ["googleSheetUrl"]}
           }
         }
       }
@@ -176,6 +351,114 @@
         "mode": {"type": "string", "enum": ["valued", "research_only"]}
       },
       "additionalProperties": false
+    },
+    "analysisCoverage": {
+      "type": "object",
+      "required": [
+        "financials",
+        "earnings_catalysts",
+        "balance_sheet",
+        "market_landscape",
+        "competition",
+        "game_theory",
+        "social_customer_evidence",
+        "business_drivers",
+        "gtm",
+        "leadership"
+      ],
+      "properties": {
+        "financials": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "earnings_catalysts": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "balance_sheet": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "market_landscape": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "competition": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "game_theory": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "social_customer_evidence": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "business_drivers": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "gtm": {"$ref": "#/$defs/analysisCoverageDisposition"},
+        "leadership": {"$ref": "#/$defs/analysisCoverageDisposition"}
+      },
+      "additionalProperties": false
+    },
+    "analysisCoverageDisposition": {
+      "type": "object",
+      "required": [
+        "status",
+        "materiality",
+        "rationale",
+        "sourceIds",
+        "knownOmissions",
+        "readerImplication"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial_with_explicit_gaps",
+            "insufficient_disclosure",
+            "not_applicable"
+          ]
+        },
+        "materiality": {
+          "type": "string",
+          "enum": ["material", "supporting", "not_material"]
+        },
+        "rationale": {"type": "string", "minLength": 1},
+        "sourceIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "knownOmissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "readerImplication": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "complete"}}, "required": ["status"]},
+          "then": {
+            "properties": {
+              "materiality": {"enum": ["material", "supporting"]},
+              "sourceIds": {"minItems": 1},
+              "knownOmissions": {"maxItems": 0}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "partial_with_explicit_gaps"}}, "required": ["status"]},
+          "then": {
+            "properties": {
+              "materiality": {"enum": ["material", "supporting"]},
+              "sourceIds": {"minItems": 1},
+              "knownOmissions": {"minItems": 1}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "insufficient_disclosure"}}, "required": ["status"]},
+          "then": {
+            "properties": {
+              "materiality": {"enum": ["material", "supporting"]},
+              "sourceIds": {"minItems": 1},
+              "knownOmissions": {"minItems": 1}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "not_applicable"}}, "required": ["status"]},
+          "then": {
+            "properties": {
+              "materiality": {"const": "not_material"},
+              "knownOmissions": {"maxItems": 0}
+            }
+          }
+        }
+      ]
     },
     "numberPair": {
       "type": "array",
@@ -697,7 +980,8 @@
               "missing_same_horizon_forward_evidence",
               "forward_anchor_not_source_supported",
               "incomplete_issuer_adjusted_reconciliation",
-              "nonpositive_issuer_adjusted_operating_income"
+              "nonpositive_issuer_adjusted_operating_income",
+              "reported_operating_margin_above_policy_maximum"
             ]
           }
         },
@@ -1253,6 +1537,8 @@
       "properties": {
         "modelVersion": {"type": "string", "const": "business-drivers-v2"},
         "modelSha256": {"$ref": "#/$defs/sha256"},
+        "economicModelSha256": {"$ref": "#/$defs/sha256"},
+        "deliveryBindingSha256": {"$ref": "#/$defs/sha256"},
         "modelAsOfDate": {"$ref": "#/$defs/date"},
         "decisionAsOfDate": {"$ref": "#/$defs/date"},
         "modelStatus": {"type": "string", "minLength": 1},
@@ -1261,6 +1547,7 @@
         "summary": {"type": "string", "minLength": 1},
         "evidenceBoundary": {"type": "string", "minLength": 1},
         "googleSheetUrl": {"type": "string", "pattern": "^https://docs\\.google\\.com/spreadsheets/d/"},
+        "deliveryBinding": {"$ref": "#/$defs/businessV2DeliveryBinding"},
         "archetype": {"$ref": "#/$defs/businessArchetype"},
         "forecastPeriods": {
           "type": "array",
@@ -1268,6 +1555,13 @@
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1}
         },
+        "forecastHorizon": {"$ref": "#/$defs/businessV2ForecastHorizon"},
+        "disclosureInventory": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/businessV2DisclosureInventoryItem"}
+        },
+        "workbookModel": {"$ref": "#/$defs/businessV2WorkbookModel"},
         "decisionIntegration": {"$ref": "#/$defs/businessV2DecisionIntegration"},
         "modules": {
           "type": "array",
@@ -1324,6 +1618,102 @@
           "items": {"$ref": "#/$defs/businessV2Check"}
         }
       },
+      "additionalProperties": false
+    },
+    "businessV2ForecastHorizon": {
+      "type": "object",
+      "required": ["startDate", "endDate", "horizonMonths", "coveredPeriodIds", "rationale"],
+      "properties": {
+        "startDate": {"$ref": "#/$defs/date"},
+        "endDate": {"$ref": "#/$defs/date"},
+        "horizonMonths": {"type": "integer", "minimum": 12, "maximum": 18},
+        "coveredPeriodIds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "rationale": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "businessV2DisclosureInventoryItem": {
+      "type": "object",
+      "required": ["mechanismId", "lens", "label", "materiality", "status", "rationale", "sourceIds", "driverIds"],
+      "properties": {
+        "mechanismId": {"type": "string", "minLength": 1},
+        "lens": {"type": "string", "enum": ["demand", "capacity", "product", "deployment_margin", "unit_economics"]},
+        "label": {"type": "string", "minLength": 1},
+        "materiality": {"type": "string", "enum": ["material", "supporting", "not_material"]},
+        "status": {"type": "string", "enum": ["modeled", "insufficient_disclosure", "not_applicable"]},
+        "rationale": {"type": "string", "minLength": 1},
+        "sourceIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "driverIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      },
+      "additionalProperties": false
+    },
+    "businessV2DeliveryBinding": {
+      "type": "object",
+      "required": ["economicModelSha256", "spreadsheetId", "googleSheetUrl", "verifiedAt", "readbackSha256"],
+      "properties": {
+        "economicModelSha256": {"$ref": "#/$defs/sha256"},
+        "spreadsheetId": {"type": "string", "minLength": 1},
+        "googleSheetUrl": {"type": "string", "pattern": "^https://docs\\.google\\.com/spreadsheets/d/"},
+        "verifiedAt": {"type": "string", "minLength": 1},
+        "readbackSha256": {"$ref": "#/$defs/sha256"},
+        "sourceWorkbookSha256": {"$ref": "#/$defs/sha256"}
+      },
+      "additionalProperties": false
+    },
+    "businessV2WorkbookModel": {
+      "type": "object",
+      "required": ["schemaVersion", "nodes", "outputBindings", "scenarioOutputBindings"],
+      "properties": {
+        "schemaVersion": {"type": "string", "const": "business-drivers-workbook-model-v1"},
+        "nodes": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/businessV2WorkbookNode"}},
+        "outputBindings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/businessV2WorkbookOutputBinding"}},
+        "scenarioOutputBindings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/businessV2WorkbookScenarioBinding"}}
+      },
+      "additionalProperties": false
+    },
+    "businessV2WorkbookNode": {
+      "oneOf": [
+        {"$ref": "#/$defs/businessV2WorkbookInputNode"},
+        {"$ref": "#/$defs/businessV2WorkbookFormulaNode"}
+      ]
+    },
+    "businessV2WorkbookNodeBase": {
+      "type": "object",
+      "required": ["nodeId", "label", "period", "unit", "kind", "evidenceClass", "sourceIds"],
+      "properties": {
+        "nodeId": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,95}$"},
+        "label": {"type": "string", "minLength": 1},
+        "period": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "enum": ["input", "formula"]},
+        "evidenceClass": {"$ref": "#/$defs/businessEvidenceClass"},
+        "sourceIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "businessV2WorkbookInputNode": {
+      "allOf": [
+        {"$ref": "#/$defs/businessV2WorkbookNodeBase"},
+        {"type": "object", "required": ["value"], "properties": {"kind": {"const": "input"}, "value": {"type": "number"}}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "businessV2WorkbookFormulaNode": {
+      "allOf": [
+        {"$ref": "#/$defs/businessV2WorkbookNodeBase"},
+        {"type": "object", "required": ["formula"], "properties": {"kind": {"const": "formula"}, "formula": {"type": "string", "minLength": 1}}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "businessV2WorkbookOutputBinding": {
+      "type": "object",
+      "required": ["metricId", "period", "nodeId"],
+      "properties": {"metricId": {"type": "string", "minLength": 1}, "period": {"type": "string", "minLength": 1}, "nodeId": {"type": "string", "minLength": 1}},
+      "additionalProperties": false
+    },
+    "businessV2WorkbookScenarioBinding": {
+      "type": "object",
+      "required": ["scenarioId", "metricId", "period", "nodeId"],
+      "properties": {"scenarioId": {"type": "string", "enum": ["bear", "base", "bull"]}, "metricId": {"type": "string", "minLength": 1}, "period": {"type": "string", "minLength": 1}, "nodeId": {"type": "string", "minLength": 1}},
       "additionalProperties": false
     },
     "businessV2Module": {
@@ -1917,6 +2307,64 @@
         "leadershipChallengeIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "watchReferences": {
           "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["kind", "id"],
+            "properties": {
+              "kind": {"type": "string", "enum": ["business_monitoring", "gtm_monitoring", "leadership_monitoring"]},
+              "id": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "executiveSummaryV1Sparse": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "decisionFieldPaths", "contextClaimIds", "businessTakeawayIds",
+        "gtmTakeawayIds", "leadershipChallengeIds", "watchReferences"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "executive-summary-v1"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "decisionFieldPaths": {"$ref": "#/$defs/valuedDecisionPointerArray"},
+        "contextClaimIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "businessTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "gtmTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "leadershipChallengeIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "watchReferences": {
+          "type": "array", "minItems": 0, "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["kind", "id"],
+            "properties": {
+              "kind": {"type": "string", "enum": ["business_monitoring", "gtm_monitoring", "leadership_monitoring"]},
+              "id": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "executiveSummaryV2Sparse": {
+      "type": "object",
+      "required": [
+        "version", "asOfDate", "decisionFieldPaths", "contextClaimIds", "businessTakeawayIds",
+        "gtmTakeawayIds", "leadershipChallengeIds", "watchReferences"
+      ],
+      "properties": {
+        "version": {"type": "string", "const": "executive-summary-v2"},
+        "asOfDate": {"$ref": "#/$defs/date"},
+        "decisionFieldPaths": {"$ref": "#/$defs/researchOnlyDecisionPointerArray"},
+        "contextClaimIds": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "businessTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "gtmTakeawayIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "leadershipChallengeIds": {"type": "array", "minItems": 0, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "watchReferences": {
+          "type": "array", "minItems": 0, "maxItems": 3,
           "items": {
             "type": "object",
             "required": ["kind", "id"],
